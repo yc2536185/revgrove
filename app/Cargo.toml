@@ -1,0 +1,32 @@
+[package]
+name = "revgrove"
+description = "RevGrove desktop Git client for Windows"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui = "=0.3.0"
+gpui_platform = "=0.3.0"
+serde = {version="1", features=["derive"]}
+serde_json = "1"
+chrono = "0.4"
+notify = "8"
+rfd = "0.15"
+revgrove-operations = {path="../crates/operations"}
+unicode-segmentation = "1"
+async-channel = "2"
+revgrove-git = {path="../crates/git"}
+revgrove-graph = {path="../crates/graph"}
+revgrove-diff = {path="../crates/diff"}
+image = { version = "=0.25.10", default-features = false, features = ["png", "ico", "bmp", "jpeg", "gif", "webp"] }
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "=0.6.2"
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Networking_WinHttp", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Registry", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Accessibility"] }
+windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Variant", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
+
+[features]
+# Keep pixel readback and per-frame histograms out of the shipping binary.
+ui-diagnostics = ["gpui_platform/test-support", "gpui/profiler"]

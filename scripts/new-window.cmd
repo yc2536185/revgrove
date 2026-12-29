@@ -1,0 +1,1 @@
+@start "" "%~dp0revgrove.exe" --new-window %*

@@ -1,0 +1,28 @@
+.gitattributes text eol=lf
+.gitignore text eol=lf
+/LICENSE text eol=lf
+*.ico binary
+*.png binary
+*.svg text eol=lf
+*.py text eol=lf
+*.cs text eol=lf
+*.json text eol=lf
+scripts/notices.py text eol=lf
+Cargo.lock text eol=lf
+*.toml text eol=lf
+*.lock.json text eol=lf
+*.rs text eol=lf
+*.ps1 text eol=lf
+*.cmd text eol=crlf
+*.md text eol=lf
+scripts/WindowProbe.cs text eol=lf
+scripts/AcceptanceWorker.cs text eol=lf
+scripts/LocalModelProbe.cs text eol=lf
+scripts/release-review.html text eol=lf
+docs/performance-*.json text eol=lf
+scripts/sourcegit-scope.json text eol=lf
+docs/verification-*.json text eol=lf
+docs/SourceGit-LICENSE text eol=lf
+docs/GPUI-LICENSE-APACHE text eol=lf
+docs/third-party/*.txt -text
+docs/third-party/sources.json text eol=lf

@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "purpose": "Private build inputs only. Never include the SDK, CRT or installation cache in an application release.",
+  "architecture": "x86_64",
+  "variant": "desktop",
+  "sdk": "10.0.26100",
+  "sdkPackage": "10.0.26100.18",
+  "crt": "14.44.17.14",
+  "crtHeaders": "14.44.35220",
+  "crtLibraries": "14.44.35226",
+  "tree": {
+    "files": 5614,
+    "bytes": 649077952,
+    "algorithm": "SHA-256 of ordinally sorted UTF-8 rows of relative path with / separators, TAB, decimal length, TAB, lowercase SHA-256, LF",
+    "sha256": "aeb7c115cb7233fcaf411d34af6519a55aaf3ee343a0285b236cc08a209afb6d"
+  },
+  "archive": {
+    "name": "windows-sdk-10.0.26100-crt-14.44.17.14-x86_64.zip",
+    "bytes": 145290997,
+    "sha256": "7d59269a218f4ff90c5a91be6fbed53b25ea7f96a559f5e2453cb73e19d418db"
+  },
+  "xwin": {
+    "version": "0.10.0",
+    "file": "xwin-0.10.0-x86_64-pc-windows-msvc.tar.gz",
+    "url": "https://github.com/Jake-Shadle/xwin/releases/download/0.10.0/xwin-0.10.0-x86_64-pc-windows-msvc.tar.gz",
+    "sha256": "96e83665ef5c1406aabd0be603a8d08e67e604f36fda630b6807ee948a614e26",
+    "exe": "xwin-0.10.0-x86_64-pc-windows-msvc/xwin.exe",
+    "exeSha256": "1e611e167e4cd79478c523229e49f97dbeb0f5f9e2ae373cc360c5075a48690a"
+  },
+  "visualStudio": {
+    "version": "17.14.37930.15",
+    "channelId": "9dd1e539adfb60e19ec4c2f259efdd42ce0f3e6314a607d5d6fe9b1ca0f460d2",
+    "url": "https://download.visualstudio.microsoft.com/download/pr/b56fea77-2133-4e37-9404-fb00a1e401b8/9dd1e539adfb60e19ec4c2f259efdd42ce0f3e6314a607d5d6fe9b1ca0f460d2/VisualStudio.vsman",
+    "sha256": "dc30f7245f09744e1feaa15f122a6971280e9b72dd1090ce829213510bea0372",
+    "bytes": 17957816
+  }
+}

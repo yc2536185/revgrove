@@ -1,0 +1,35 @@
+{
+  "rustup": {
+    "version": "1.29.4",
+    "sha256": "0dc87b5146cae6cc2f7dd73ba0c44d5937cdbb50b3937d6a5bb3b9a8f303876b"
+  },
+  "rust": {
+    "version": "1.100.1",
+    "host": "x86_64-pc-windows-msvc",
+    "commit": "20ddd01716a87c0fcf06ae4752d85a4abc15bcdf",
+    "manifestSha256": "5b7037aed7436905b9c8ebc5af92554df9e045408a294a8f08f216ff7687d273"
+  },
+  "git": {
+    "version": "2.54.0.windows.1",
+    "url": "https://github.com/git-for-windows/git/releases/download/v2.54.0.windows.1/MinGit-2.54.0-64-bit.zip",
+    "sha256": "04f937e1f0918b17b9be6f2294cb2bb66e96e1d9832d1c298e2de088a1d0e668",
+    "cmdSha256": "81EF35AE005CA9318018D18E3327578CE939FB99FEAAD6B2D7C8AB15F3DE8DB5",
+    "exeSha256": "CAB4C4EEA1D869CF9F7BE73868DC9A90AD2DF1B1B673E5F8C8714A576C25EA96"
+  },
+  "shader": {
+    "renderer": "0.3.0",
+    "sourceSha256": "2AD091DC17A94084F160656F1BEDD7FB76DBE0691E6A2908BD952CD94695B8E2",
+    "compilerSha256": "0CF25282B3E88BE18E08DDE1033AD8ECBD6E238251A0E480CFFCE0C8E7B5B093",
+    "compilerVersion": "10.0.26100.10248",
+    "modules": [
+      "quad",
+      "opaque_quad",
+      "shadow",
+      "path_tile",
+      "underline",
+      "monochrome_sprite",
+      "subpixel_sprite",
+      "polychrome_sprite"
+    ]
+  }
+}

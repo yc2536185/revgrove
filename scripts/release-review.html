@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>RevGrove @@VERSION@@ · Windows 本地验收</title>
+<style>
+:root {
+    color-scheme: light dark;
+    --ink: CanvasText;
+    --soft: color-mix(in srgb, CanvasText 72%, Canvas);
+    --line: color-mix(in srgb, CanvasText 17%, Canvas);
+    --pale: color-mix(in srgb, CanvasText 4%, Canvas);
+    --blue: light-dark(#1955a6,#93c1ff);
+    --good: light-dark(#12613c,#75daa6);
+    --warn: light-dark(#964209,#ffbc82);
+    --fail: light-dark(#a32031,#ff9eaa);
+    --plot: light-dark(#2e69b6,#83b8ff);
+}
+* {box-sizing:border-box}
+body {margin:0;background:Canvas;color:var(--ink);font:15px/1.7 "Segoe UI","Microsoft YaHei UI",sans-serif;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+header,main,footer {max-width:1130px;margin:auto;padding:0 clamp(14px,4vw,44px)}
+header {padding-top:34px}
+.brand {display:flex;align-items:center;gap:14px;font-size:16px;font-weight:650;letter-spacing:.02em}
+.brand svg {flex:none;width:32px;height:32px;color:var(--blue)}
+.brand .status {margin-left:auto;font-size:14px}
+header h1 {font-size:clamp(24px,4vw,38px);font-weight:620;letter-spacing:-.04em;line-height:1.35;margin:28px 0 4px}
+h2 {margin:0 0 14px;font-size:21px;line-height:1.4;font-weight:610}
+h3 {margin:4px 0 8px;font-size:16px;font-weight:630}
+p {margin:4px 0 10px}
+a {color:var(--blue);text-underline-offset:4px}
+nav {display:flex;flex-wrap:wrap;gap:6px 22px;margin:22px 0 0;padding:15px 0;border-block:1px solid var(--line)}
+nav a {display:inline-flex;align-items:center;min-height:34px;font-size:14px;text-decoration:none;font-weight:600}
+nav a:hover {text-decoration:underline}
+summary {cursor:pointer;min-height:48px;padding:12px 0;font-weight:600}
+summary:hover,summary:focus-visible {color:var(--blue)}
+section {margin:32px 0 40px;scroll-margin:18px}
+.muted,.note,small {color:var(--soft)}
+.note,small {font-size:13px;font-weight:400}
+.good {color:var(--good)}
+.wait {color:var(--warn)}
+.fail {color:var(--fail)}
+code {font:13px/1.65 Consolas,"Cascadia Mono",monospace;overflow-wrap:anywhere}
+dl {display:grid;grid-template-columns:minmax(96px,160px) 1fr;gap:6px 14px;margin:12px 0}
+dt {color:var(--soft)}
+dd {margin:0;min-width:0}
+.tiles {display:grid;grid-template-columns:repeat(auto-fit,minmax(142px,1fr));gap:12px 18px}
+.group {padding:14px 0 10px;border-bottom:1px solid var(--line)}
+.group b {font-size:23px;font-weight:580;display:block}
+.bar {display:block;height:8px;position:relative;border-radius:2px;background:var(--line);overflow:hidden;margin:7px 0 4px}
+.bar i {display:block;height:100%;background:var(--good)}
+.bar.metric i {background:var(--plot)}
+details {border-top:1px solid var(--line)}
+details:last-child {border-bottom:1px solid var(--line)}
+details[open] summary {color:var(--blue)}
+summary small {margin-left:8px;display:inline-block}
+.case {display:grid;grid-template-columns:minmax(120px,1fr) 74px 80px;gap:8px;align-items:center;padding:6px 4px}
+.case:nth-child(odd) {background:var(--pale)}
+.case span {font-size:13px;text-align:right}
+.areas {display:flex;flex-wrap:wrap;gap:2px 14px;font-size:13px}
+.areas a,.tests a {text-decoration:none;display:inline-flex;align-items:center}
+.areas a:hover,.tests a:hover,.areas a:focus-visible,.tests a:focus-visible {text-decoration:underline}
+.case:target,.feature:target {background:color-mix(in srgb,var(--blue) 10%,Canvas);scroll-margin:22px}
+@media(pointer:coarse){.areas a,.tests a {min-height:44px}}
+.feature {display:grid;grid-template-columns:190px 1fr 1fr;gap:14px;padding:16px 0;border-top:1px solid var(--line)}
+.feature b {color:var(--blue);font-size:13px;display:block;font-family:Consolas,monospace}
+.feature .links {grid-column:2/-1}
+.feature p {margin:0 0 4px}
+.feature .limit {color:var(--soft)}
+.tests {display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.tests code {background:var(--pale);padding:1px 6px;border-radius:4px}
+.metrics {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(330px,100%),1fr));gap:20px 28px}
+.metric-group,.checkout-case {padding-top:12px;border-top:1px solid var(--line);break-inside:avoid}
+.checkout-case h4 {margin:0 0 12px;font-size:15px}
+#checkout>h3 {margin:26px 0 12px}
+#checkout .sample {grid-template-columns:5em minmax(0,1fr) 6em}
+#checkout .sample strong {font-variant-numeric:tabular-nums}
+.sample {display:grid;grid-template-columns:7em 1fr 6em;align-items:center;gap:10px;margin:6px 0;font-size:13px}
+.sample strong {text-align:right}
+.sample em {font-style:normal}
+.status:before {content:'●';font-size:10px;margin-right:6px}
+footer {border-top:1px solid var(--line);padding-block:18px 40px;font-size:13px;color:var(--soft)}
+@media (max-width:760px) {
+    .feature {grid-template-columns:1fr;gap:6px}
+    .feature .links {grid-column:1}
+    .feature b {display:inline;margin-right:10px}
+    .feature h3 {display:inline}
+    .feature .note {margin-top:4px}
+    .brand {font-size:14px;gap:8px;flex-wrap:wrap}
+    .brand .status {margin-left:0}
+    .case {grid-template-columns:minmax(90px,1fr) 54px 59px}
+    dl {grid-template-columns:1fr;gap:1px}
+    dd {padding-bottom:6px}
+}
+@media print {
+    :root{color-scheme:light}
+    nav {display:none}
+    details > :not(summary) {display:block!important}
+    .feature,.case {break-inside:avoid}
+    .bar {print-color-adjust:exact}
+}
+</style>
+</head>
+<body>
+<header>
+<div class="brand">
+<svg viewBox="0 0 100 100" aria-hidden="true">
+<defs><linearGradient id="rg-tile" x2="1" y2="1"><stop stop-color="#23A8E7"/><stop offset="1" stop-color="#5851F5"/></linearGradient></defs>
+<rect width="100" height="100" rx="20" fill="url(#rg-tile)"/>
+<path d="M50 18V71 M50 67.4C50 55.2 30 63.3 28 51.6 M50 59.4C50 47.3 69 54.7 72 42.9" fill="none" stroke="#F5FCFF" stroke-width="5.2"/>
+<circle cx="50" cy="18" r="9.15" fill="#F5FCFF"/>
+<g fill="none" stroke="#F5FCFF" stroke-width="4.15"><circle cx="24.3" cy="45" r="7.075"/><circle cx="75.4" cy="36.2" r="7.075"/><circle cx="50" cy="79.4" r="7.075"/></g>
+</svg>
+RevGrove <span class="muted">/</span> v@@VERSION@@
+@@STATE@@
+</div>
+<h1>Windows 本地验收</h1>
+<p class="muted">官方参考 v2026.26 · Windows x64 · Rust + GPUI + Git CLI</p>
+<nav aria-label="报告目录"><a href="#tests">窗口场景</a>@@PERFNAV@@<a href="#coverage">功能与交互差距</a><a href="#build">发布核对</a></nav>
+</header>
+<main>
+<section id="tests">
+<h2>窗口场景 · @@TOTALS@@</h2>
+<div class="tiles">@@GROUPS@@</div>
+<p class="note">场景在私有 Windows 桌面运行。点击场景下方的功能名称可查看对应差异。耗时包含样本准备、等待与验收步骤。</p>
+@@CASES@@
+</section>
+@@PERF@@
+<section id="coverage">
+<h2>功能与交互差距</h2>
+<p class="muted">按原版 770 个源码与资源文件归入 45 个领域。每项列出 Rust 版操作、剩余差异和对应窗口场景。点击用例名可回到验收记录。场景通过只说明特定样本符合断言。</p>
+@@MAPPING@@
+</section>
+<section id="build">
+<h2>发布核对</h2>
+@@BUILD@@
+<p class="note">测试不使用个人仓库写入。Git 传输限本地文件协议，本机模型只经过回环模拟服务。未代替真实服务器认证、第三方工具安装、多屏 DPI、实体输入法和辅助技术验收。</p>
+</section>
+</main>
+<footer>参考提交 50d7101d461be04c6871f8fbe9a2ed53c7633689 · 本机便携预览 · 未签名 · 未对外发布</footer>
+</body>
+</html>

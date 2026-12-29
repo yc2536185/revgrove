@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "version": "23.1.6",
+  "target": "x86_64-pc-windows-msvc",
+  "revision": "5b10d2d74929eae78912771222c9855af97496f4",
+  "release": "https://github.com/llvm/llvm-project/releases/tag/llvmorg-23.1.6",
+  "metadata": "https://api.github.com/repos/llvm/llvm-project/releases/tags/llvmorg-23.1.6",
+  "packages": [
+    {
+      "name": "clang+llvm-23.1.6-x86_64-pc-windows-msvc.tar.zst",
+      "url": "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.6/clang%2Bllvm-23.1.6-x86_64-pc-windows-msvc.tar.zst",
+      "bytes": 276226344,
+      "sha256": "7623F582089983C1CB51030CF1996514B19464E5669099571B399E8543770155"
+    },
+    {
+      "name": "clang+llvm-23.1.6-x86_64-pc-windows-msvc.tar.xz",
+      "url": "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.6/clang%2Bllvm-23.1.6-x86_64-pc-windows-msvc.tar.xz",
+      "bytes": 901284676,
+      "sha256": "16AF05919CF36958DFB4DDAA4FC4D9D4FF577F5DAEB76BC112EA49CD8CED82B2"
+    }
+  ],
+  "license": {
+    "url": "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-23.1.6/llvm/LICENSE.TXT",
+    "sha256": "8D85C1057D742E597985C7D4E6320B015A9139385CFF4CBAE06FFC0EBE89AFEE"
+  },
+  "binaries": {
+    "clang-cl.exe": "0D1FB4523A41C8EC722CDB72909A0A8FFF1343700125B3F11D5CF83063A4D7E3",
+    "clang.exe": "0D1FB4523A41C8EC722CDB72909A0A8FFF1343700125B3F11D5CF83063A4D7E3",
+    "lld-link.exe": "89F2D0A22EE690DED87A59C396AB38139DDE7EFE56A749E6B3EA21490AF692CE",
+    "llvm-lib.exe": "81EC81BE6685815ED9290B4CD84703272D7543A39D8D4C1E8B9D4D93B49EB112",
+    "llvm-rc.exe": "A387649DA01E820506A8B41F0B6ECB1477E5CAD166CAD18F485B23BD95AC389B"
+  },
+  "resources": {
+    "path": "lib/clang/23",
+    "count": 357,
+    "bytes": 43795996,
+    "manifest": "SHA-256 of UTF-8 lines sorted ordinally: relative/path<TAB>uppercase SHA-256<LF>",
+    "sha256": "77B8CE194805DACC1A38BA32EFC69C79392B2E10E54E2050E4163869550FCC84"
+  }
+}
