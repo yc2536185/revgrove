@@ -10,6 +10,7 @@ pub(crate) struct CheckoutRefresh {
     history: Option<worker::Key>,
     status: Option<worker::Key>,
     outline: Option<worker::Key>,
+    rechecked_status: bool,
     queued: bool,
 }
 
@@ -30,6 +31,7 @@ impl CheckoutRefresh {
             history: None,
             status: None,
             outline: None,
+            rechecked_status: false,
             queued: false,
         }
     }
@@ -61,6 +63,32 @@ impl CheckoutRefresh {
         }
     }
 
+    /// Called only after the status request key and successful result have
+    /// been accepted. A notification arriving during the read may describe
+    /// an edit Git missed, so never use the completion time as the boundary.
+    pub(crate) fn status_installed(
+        &mut self,
+        tab: &mut Tab,
+        watch: &WatchSet,
+        read_started: Instant,
+        startup: Instant,
+    ) {
+        if self.visit != tab.history_visit() || !self.target(tab) {
+            return;
+        }
+        if let Some(change) = watch.take_change(tab.id) {
+            tab.changed(change);
+        }
+        if tab
+            .dirty
+            .is_some_and(|change| change.impact == Impact::Status && change.last < read_started)
+        {
+            tab.dirty = None;
+            trace(startup, "checkout-status-covered");
+        }
+        self.installed(tab, startup, Scope::Status);
+    }
+
     pub(crate) fn installed(&mut self, tab: &Tab, startup: Instant, scope: Scope) {
         if self.visit != tab.history_visit() || !self.target(tab) {
             return;
@@ -81,6 +109,28 @@ impl CheckoutRefresh {
             || tab.topology_pending
             || tab.sidebar.rebuilding()
             || tab.dirty.is_some()
+    }
+
+    // A notification newer than the read cannot be dismissed. Spend one
+    // extra read immediately instead of waiting for the normal debounce
+    // timer. Subsequent edits still take the ordinary bounded watch path.
+    fn take_status_recheck(&mut self, tab: &mut Tab) -> bool {
+        if self.queued
+            || self.rechecked_status
+            || self.visit != tab.history_visit()
+            || self.status != Some(tab.key(Scope::Status))
+            || tab.status_pending
+            || !tab.problem.is_empty()
+            || tab.dirty.is_none_or(|p| p.impact != Impact::Status)
+            || !self.target(tab)
+            || self.expected.bare
+        {
+            return false;
+        }
+        self.rechecked_status = true;
+        self.status = None;
+        tab.dirty = None;
+        true
     }
 
     fn ready(&self, tab: &Tab) -> bool {
@@ -116,18 +166,24 @@ impl Shell {
     }
 
     pub(crate) fn observe_checkout_refresh(&mut self, w: &mut Window, cx: &Context<Self>) {
-        let Some(refresh) = &self.checkout_refresh else {
+        let can_refresh = !self.overview && self.can_open();
+        let Some(refresh) = &mut self.checkout_refresh else {
             return;
         };
         let Some(tab) = self
             .tabs
-            .get(self.active)
-            .filter(|t| !self.overview && self.can_open() && refresh.visit == t.history_visit())
+            .get_mut(self.active)
+            .filter(|t| can_refresh && refresh.visit == t.history_visit())
         else {
             self.checkout_refresh = None;
             trace(self.startup, "checkout-refresh-stale");
             return;
         };
+        if refresh.take_status_recheck(tab) {
+            trace(self.startup, "checkout-status-recheck");
+            tab.status(&self.jobs);
+            return;
+        }
         if refresh.queued || refresh.pending(tab) {
             return;
         }
@@ -142,7 +198,7 @@ impl Shell {
         let frame = tab.history_frame();
         let outline = tab.key(Scope::Summary);
         let status = tab.key(Scope::Status);
-        self.checkout_refresh.as_mut().unwrap().queued = true;
+        refresh.queued = true;
         let weak = cx.weak_entity();
         w.on_next_frame(move |_, cx| {
             let _ = weak.update(cx, |s, cx| {
@@ -234,6 +290,85 @@ mod tests {
         t.repo.as_mut().unwrap().branch = Some("expected".into());
         t.visited += 1;
         assert!(!refresh.ready(&t));
+    }
+
+    #[test]
+    fn only_a_completed_status_read_can_cover_a_strictly_older_status_change() {
+        let (_path, mut tab, mut refresh) = fixture();
+        let watch = super::WatchSet::new();
+        let before = Instant::now();
+        let start = before + std::time::Duration::from_millis(1);
+        let after = start + std::time::Duration::from_millis(1);
+        tab.status = Some(Arc::default());
+        refresh.installed(&tab, before, Scope::History);
+        refresh.installed(&tab, before, Scope::Summary);
+        tab.dirty = Some(Pending::new(Impact::Status, before));
+        assert!(!refresh.ready(&tab));
+        refresh.status_installed(&mut tab, &watch, start, before);
+        assert!(tab.dirty.is_none() && refresh.ready(&tab));
+
+        for (impact, at) in [
+            (Impact::Status, start),
+            (Impact::Status, after),
+            (Impact::Full, before),
+            (Impact::Topology, before),
+            (Impact::StatusAndTopology, before),
+        ] {
+            let mut pending = Pending::new(Impact::Status, before);
+            pending.merge(Pending::new(impact, at));
+            tab.dirty = Some(pending);
+            refresh.status_installed(&mut tab, &watch, start, before);
+            let kept = tab.dirty.unwrap();
+            assert_eq!((kept.last, kept.impact), (at, pending.impact));
+            assert!(!refresh.ready(&tab));
+        }
+    }
+
+    #[test]
+    fn late_status_has_one_immediate_recheck_and_never_masks_a_second_edit() {
+        let (_path, mut tab, mut refresh) = fixture();
+        let now = Instant::now();
+        tab.status = Some(Arc::default());
+        for scope in [Scope::History, Scope::Summary, Scope::Status] {
+            refresh.installed(&tab, now, scope);
+        }
+        for impact in [Impact::Full, Impact::Topology, Impact::StatusAndTopology] {
+            tab.dirty = Some(Pending::new(impact, now));
+            assert!(!refresh.take_status_recheck(&mut tab));
+            assert_eq!(tab.dirty.unwrap().impact, impact);
+        }
+        tab.dirty = Some(Pending::new(Impact::Status, now));
+        tab.status_pending = true;
+        assert!(!refresh.take_status_recheck(&mut tab));
+        tab.status_pending = false;
+        tab.visited += 1;
+        assert!(!refresh.take_status_recheck(&mut tab));
+        tab.visited -= 1;
+        assert!(refresh.take_status_recheck(&mut tab));
+        assert!(!refresh.ready(&tab));
+        assert!(tab.dirty.is_none());
+        tab.requests[Scope::Status as usize].next();
+        refresh.installed(&tab, now, Scope::Status);
+        assert!(refresh.ready(&tab));
+        tab.dirty = Some(Pending::new(Impact::Status, now));
+        assert!(!refresh.take_status_recheck(&mut tab));
+        assert!(tab.dirty.is_some() && !refresh.ready(&tab));
+    }
+
+    #[test]
+    fn status_from_a_different_visit_or_head_cannot_clear_pending_changes() {
+        let (_path, mut tab, mut refresh) = fixture();
+        let now = Instant::now();
+        let watch = super::WatchSet::new();
+        let read = now + std::time::Duration::from_millis(1);
+        tab.dirty = Some(Pending::new(Impact::Status, now));
+        tab.visited += 1;
+        refresh.status_installed(&mut tab, &watch, read, now);
+        assert!(tab.dirty.is_some() && refresh.status.is_none());
+        tab.visited -= 1;
+        tab.repo.as_mut().unwrap().head = Some("c".repeat(40));
+        refresh.status_installed(&mut tab, &watch, read, now);
+        assert!(tab.dirty.is_some() && refresh.status.is_none());
     }
 
     #[test]

@@ -3,6 +3,7 @@
 //! and transaction so existing checkouts cannot switch branches under us.
 use super::*;
 use std::fs::{self, File, OpenOptions};
+use std::path::Path;
 #[cfg(not(windows))]
 use std::path::PathBuf;
 
@@ -31,10 +32,16 @@ impl Drop for HeadLock {
 
 impl Checkout {
     pub(super) fn lock(&self) -> Result<HeadLock> {
-        if FileIdentity::read(&self.repo.git_dir)? != self.identity[1] {
+        HeadLock::acquire(&self.repo.git_dir, self.identity[1])
+    }
+}
+
+impl HeadLock {
+    pub(super) fn acquire(admin: &Path, expected: FileIdentity) -> Result<Self> {
+        if FileIdentity::directory_if_present(admin)? != Some(expected) {
             return Err(invalid("工作树管理目录已被替换"));
         }
-        let name = self.repo.git_dir.join("HEAD.lock");
+        let name = admin.join("HEAD.lock");
         let mut options = OpenOptions::new();
         options.create_new(true).write(true);
         #[cfg(windows)]
@@ -136,6 +143,16 @@ pub(super) fn inspect(
 }
 
 pub(super) fn reject_hooks(ops: &Operations<'_>) -> Result<()> {
+    inspect_hooks(ops, false)
+}
+
+/// A duplicate graph branch can be reviewed on a share. Never follow an
+/// arbitrary network hooks path supplied by configuration (including links).
+pub(super) fn check_retained_head_hooks(ops: &Operations<'_>) -> Result<()> {
+    inspect_hooks(ops, true)
+}
+
+fn inspect_hooks(ops: &Operations<'_>, allow_own_share: bool) -> Result<()> {
     // The checkout guards below use HEAD.lock on the files backend.
     let storage = run_operation(
         ops.repo
@@ -170,12 +187,20 @@ pub(super) fn reject_hooks(ops: &Operations<'_>) -> Result<()> {
     )?;
     let name = std::str::from_utf8(&path).map_err(|_| invalid("不能核实引用钩子路径"))?;
     let name = name.strip_suffix('\n').unwrap_or(name);
-    if name.contains(['\n', '\r']) || name.starts_with("//") || name.starts_with("\\\\") {
+    if name.contains(['\n', '\r']) {
         return Err(invalid("不能核实本地引用钩子目录"));
     }
     let dir = std::path::Path::new(name);
     if !dir.is_absolute() {
         return Err(invalid("不能核实引用钩子目录"));
+    }
+    if name.starts_with("//") || name.starts_with("\\\\") {
+        let expected = ops.repo.common_dir.join("hooks");
+        if !allow_own_share || dir != expected {
+            return Err(invalid("无法核实网络共享上的自定义引用钩子目录"));
+        }
+        FileIdentity::read(&ops.repo.common_dir)?;
+        FileIdentity::directory_if_present(&expected)?;
     }
     for suffix in ["", ".exe", ".com", ".bat", ".cmd"] {
         match fs::symlink_metadata(dir.join(format!("reference-transaction{suffix}"))) {

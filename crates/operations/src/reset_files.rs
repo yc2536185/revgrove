@@ -3,7 +3,7 @@ use crate::{
     CheckoutStage,
     protected_path::{CheckedPath, CheckoutPass, validate_relative},
 };
-use revgrove_git::{Change, FileIdentity, Result, run_operation};
+use revgrove_git::{Change, FileIdentity, Result, journal::parallel_reads, run_operation};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
@@ -17,6 +17,9 @@ use std::{
 pub(crate) struct Snapshot {
     pub affected: Vec<PathBuf>,
     pub checkout_dirty: bool,
+    // Directly from the reviewed tree delta. A deleted path must be absent,
+    // whereas a newly added or modified path must be a regular file.
+    removed: BTreeSet<PathBuf>,
     status: Vec<Change>,
     index: Arc<[u8]>,
     index_id: Option<FileIdentity>,
@@ -36,6 +39,64 @@ fn index_file(path: &Path) -> Result<Option<(FileIdentity, u64, SystemTime)>> {
 }
 
 impl Snapshot {
+    /// Git may update both HEAD and the index after failing to materialize
+    /// files. Inspect disk independently, including paths that were absent
+    /// before switching. Never repair, retry or roll back a user's checkout.
+    pub(crate) fn verify_materialized(&self, ops: &Operations<'_>) -> Result<()> {
+        if self.affected.is_empty() {
+            return Ok(());
+        }
+        let (_, files) =
+            CheckoutPass::observe(ops.repo, &self.affected, &revgrove_git::CancelToken::new())
+                .map_err(|e| {
+                    invalid(format!(
+                        "Git 已执行，无法核实检出文件，请刷新检查。{}",
+                        e.message
+                    ))
+                })?;
+        for file in files {
+            let removed = self.removed.contains(&file.relative);
+            if removed == file.file_id.is_some() {
+                let reason = if removed {
+                    "应移除的文件仍存在"
+                } else {
+                    "缺少应写入的文件"
+                };
+                return Err(invalid(format!(
+                    "检出不完整，{reason} {}。分支可能已切换，请刷新检查工作区。未自动重试或回退。",
+                    file.relative.display()
+                )));
+            }
+        }
+        ops.checkout_count(|c| {
+            c.verified_paths += self.affected.len();
+            c.verified_removals += self.removed.len();
+        });
+        Ok(())
+    }
+
+    /// Auto-creation has a separate ref/config check after hashing. Keep
+    /// the final evidence fresh without rereading every worktree byte.
+    pub(crate) fn verify_auto_metadata(&self, ops: &Operations<'_>, target: &str) -> Result<()> {
+        let (mut current, next) = parallel_reads(
+            || attributes(ops, self.affected.iter(), None, None),
+            || attributes(ops, self.affected.iter(), Some(target), None),
+        )?;
+        current.extend(next);
+        if current != self.attrs {
+            return Err(invalid("检出属性已变化，请刷新后重试"));
+        }
+        let (after, files) = CheckoutPass::observe(ops.repo, &self.affected, ops.cancel)?;
+        if self.checkout_pass.as_ref() != Some(&after) || files != self.files {
+            return Err(invalid("检出文件或目录已变化，请刷新后重试"));
+        }
+        ops.checkout_count(|c| {
+            c.directory_checks += after.directory_count();
+            c.file_checks += self.files.len();
+        });
+        self.verify_checkout_index(ops)
+    }
+
     pub(crate) fn verify_checkout_index(&self, ops: &Operations<'_>) -> Result<()> {
         let saved = self
             .index_id
@@ -122,10 +183,31 @@ fn inspect_paths(
     let checkout = inspection != Inspection::Reset;
     let direct = inspection == Inspection::Direct;
     ops.checkout_stage(CheckoutStage::Scope);
-    let tree = if checkout && head == target {
-        BTreeMap::new()
+    let index_path = ops.repo.git_dir.join("index");
+    let before = if checkout {
+        index_file(&index_path)?
     } else {
-        delta(ops, head, Some(target), trial)?
+        None
+    };
+    let read_index = || {
+        if direct {
+            let count = ops.repo.checkout_index_count(ops.cancel)?;
+            ops.checkout_count(|c| c.index_entries = count);
+            Ok(Vec::new())
+        } else {
+            full_index(ops)
+        }
+    };
+    // Only the immutable tree comparison is independent of the checkout
+    // index. Start the identity guard before either query. Join both reads
+    // before checking attributes, status or any file that could be replaced.
+    let (tree, prefetched) = if checkout && head != target {
+        let (tree, index) = parallel_reads(|| delta(ops, head, Some(target), None), read_index)?;
+        (tree, Some(index))
+    } else if checkout {
+        (BTreeMap::new(), None)
+    } else {
+        (delta(ops, head, Some(target), trial)?, None)
     };
     let staged = if mode == ResetMode::Mixed {
         delta(ops, head, None, None)?
@@ -139,18 +221,15 @@ fn inspect_paths(
         .collect::<BTreeSet<_>>();
     ops.checkout_count(|c| c.affected = affected.len());
     ops.checkout_stage(CheckoutStage::Index);
-    let index_path = ops.repo.git_dir.join("index");
-    let before = if checkout {
-        index_file(&index_path)?
-    } else {
-        None
-    };
-    let mut index = if direct {
-        let count = ops.repo.checkout_index_count(ops.cancel)?;
-        ops.checkout_count(|c| c.index_entries = count);
-        Vec::new()
-    } else {
-        full_index(ops)?
+    let mut index = match prefetched {
+        Some(index) => {
+            ops.check_cancellation()?;
+            if before != index_file(&index_path)? {
+                return Err(invalid("核对期间暂存区已变化，请刷新后重试"));
+            }
+            index
+        }
+        None => read_index()?,
     };
     let index_id = if checkout {
         before.map(|(id, _, _)| id)
@@ -164,7 +243,7 @@ fn inspect_paths(
     ops.checkout_stage(CheckoutStage::Attributes);
     let mut attrs = Vec::new();
     if checkout && !tree.is_empty() {
-        let (current, next) = revgrove_git::journal::parallel_reads(
+        let (current, next) = parallel_reads(
             || attributes(ops, tree.keys(), None, None),
             || attributes(ops, tree.keys(), Some(target), None),
         )?;
@@ -226,6 +305,7 @@ fn inspect_paths(
             "同一路径同时有暂存和工作区修改，请先保留仅存在暂存区的版本",
         ));
     }
+    let affected = affected.into_iter().collect::<Vec<_>>();
     let observed = affected
         .iter()
         .chain(
@@ -234,7 +314,6 @@ fn inspect_paths(
                 .flat_map(|c| std::iter::once(&c.path).chain(&c.old_path)),
         )
         .collect::<BTreeSet<_>>();
-    let mut checkout_pass = checkout.then(CheckoutPass::default);
     let count = observed.len();
     ops.checkout_progress(CheckoutStage::Paths, 0, count);
     let mut files = Vec::with_capacity(observed.len());
@@ -265,33 +344,72 @@ fn inspect_paths(
                 }
             }
         }
-        let file = if let Some(pass) = &mut checkout_pass {
-            ops.check_cancellation()?;
-            let file = pass.capture(ops.repo, path)?;
-            ops.checkout_progress(CheckoutStage::Paths, files.len() + 1, count);
-            file
-        } else {
-            CheckedPath::capture(ops.repo, path)?
-        };
+        if checkout {
+            continue;
+        }
+        let file = CheckedPath::capture(ops.repo, path)?;
         if mode == ResetMode::Keep && file.readonly {
             return Err(invalid(format!("只读文件不能覆盖 {}", path.display())));
         }
         files.push(file);
     }
-    if let Some(pass) = &checkout_pass {
+    let checkout_pass = if checkout {
+        let (pass, observed) = CheckoutPass::observe(ops.repo, &affected, ops.cancel)?;
+        files = observed;
+        if let Some(file) = files.iter().find(|f| f.readonly) {
+            return Err(invalid(format!(
+                "只读文件不能覆盖 {}",
+                file.relative.display()
+            )));
+        }
+        ops.checkout_progress(CheckoutStage::Paths, files.len(), count);
         ops.checkout_count(|c| {
             c.file_checks += files.len();
             c.directory_checks += pass.directory_count();
         });
-    }
-    let hashes = if checkout {
+        Some(pass)
+    } else {
+        None
+    };
+    let exact_text = if direct && !checkout_dirty && crate::checkout::unc_checkout(&ops.repo.root) {
+        let mut present = Vec::new();
+        for file in &files {
+            let entry = tree
+                .get(&file.relative)
+                .ok_or_else(|| invalid("工作区已变化"))?;
+            require_regular(entry)?;
+            match (entry.old_mode.as_str(), file.file_id) {
+                ("000000", None) => {}
+                ("000000", Some(_)) => {
+                    return Err(invalid(format!(
+                        "路径被未跟踪或忽略文件占用 {}",
+                        file.relative.display()
+                    )));
+                }
+                (_, None) => {
+                    return Err(invalid(format!(
+                        "工作区缺少预期文件 {}",
+                        file.relative.display()
+                    )));
+                }
+                (_, Some(_)) => present.push((file, entry.old_oid.as_str())),
+            }
+        }
+        ops.try_checkout_text(&present)?
+    } else {
+        false
+    };
+    let hashes = if exact_text {
+        Vec::new()
+    } else if checkout {
         ops.checkout_hashes(&files)?
     } else {
         ops.raw_file_ids(&files)?
     };
     let mut converted = Vec::new();
     let mut ids = hashes.split(|&b| b == b'\n');
-    for file in &files {
+    let unchecked = if exact_text { &[] } else { files.as_slice() };
+    for file in unchecked {
         let raw = if file.file_id.is_some() {
             ids.next()
         } else {
@@ -331,14 +449,11 @@ fn inspect_paths(
     if let Some(pass) = &checkout_pass {
         ops.verify_conversions(&converted)?;
         ops.checkout_progress(CheckoutStage::Recheck, 0, files.len());
-        let mut after = CheckoutPass::default();
-        for (n, file) in files.iter().enumerate() {
-            ops.check_cancellation()?;
-            if &after.capture(ops.repo, &file.relative)? != file {
-                return Err(invalid("读取期间文件或父目录已被替换，请刷新"));
-            }
-            ops.checkout_progress(CheckoutStage::Recheck, n + 1, files.len());
+        let (after, current) = CheckoutPass::observe(ops.repo, &affected, ops.cancel)?;
+        if current != files {
+            return Err(invalid("读取期间文件或父目录已被替换，请刷新"));
         }
+        ops.checkout_progress(CheckoutStage::Recheck, files.len(), files.len());
         ops.checkout_count(|c| {
             c.file_checks += files.len();
             c.directory_checks += after.directory_count();
@@ -353,7 +468,14 @@ fn inspect_paths(
         return Err(invalid("读取期间文件或父目录已被替换，请刷新"));
     }
     Ok(Snapshot {
-        affected: affected.into_iter().collect(),
+        affected,
+        removed: if checkout {
+            tree.into_iter()
+                .filter_map(|(path, entry)| (entry.new_mode == "000000").then_some(path))
+                .collect()
+        } else {
+            BTreeSet::new()
+        },
         checkout_dirty,
         status,
         index: index.into(),

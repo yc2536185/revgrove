@@ -426,6 +426,47 @@ pub fn run_operation(
     })
 }
 
+/// Git for Windows can report an unpack error on stderr, update HEAD and
+/// still exit successfully. Keep the original process, journal and pipe
+/// handling. Never resubmit a write or print hook output in the error.
+pub fn run_checkout_write(cmd: &mut Command) -> Result<()> {
+    let (_, messages) = run_with_diagnostics(cmd, &CancelToken::new(), &[0], false, |pipe, _| {
+        read_output(pipe)
+    })?;
+    check_checkout_messages(&messages)
+}
+
+fn check_checkout_messages(messages: &[u8]) -> Result<()> {
+    // LC_ALL=C for repository commands. Normal Git notices and warnings
+    // (e.g. the untracked cache on SMB) are not checkout failures.
+    let truncated = messages.len() >= MAX_DIAGNOSTICS;
+    let failed = messages.split(|b| matches!(b, b'\n' | b'\r')).any(|line| {
+        let line = line.trim_ascii_start();
+        [
+            b"error:".as_slice(),
+            b"fatal:",
+            b"unable to create file ",
+            b"unable to unlink ",
+        ]
+        .iter()
+        .any(|prefix| {
+            line.get(..prefix.len())
+                .is_some_and(|s| s.eq_ignore_ascii_case(prefix))
+        })
+    });
+    if failed || truncated {
+        return Err(Error::new(
+            ErrorKind::Git,
+            if failed {
+                "Git 返回成功但报告检出错误，文件可能未写入。请检查工作区，未自动重试。"
+            } else {
+                "Git 检出诊断过长，无法确认写入完整。请检查工作区，未自动重试。"
+            },
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn run<T>(
     cmd: &mut Command,
     cancel: &CancelToken,
@@ -529,6 +570,47 @@ mod tests {
     use super::*;
     use std::io::BufRead;
     use std::sync::mpsc;
+
+    #[test]
+    fn zero_exit_checkout_rejects_partial_writes_without_echoing_private_messages() {
+        for diagnostic in [
+            b"warning: cache disabled\r\nerror: unable to create file private: File exists\nSwitched to branch 'next'\n".as_slice(),
+            b"Updating files: 50%\r fatal: private",
+            b"unable to create file private: File exists",
+            &vec![b'x'; MAX_DIAGNOSTICS],
+        ] {
+            let error = check_checkout_messages(diagnostic).unwrap_err();
+            assert_eq!(error.kind, ErrorKind::Git);
+            assert!(!error.message.contains("private"));
+        }
+        check_checkout_messages(b"warning: untracked cache is disabled on this system or location\nSwitched to branch 'error:example'\n").unwrap();
+    }
+
+    #[test]
+    fn process_failure_marker_wins_over_zero_exit_status() {
+        #[cfg(windows)]
+        let mut cmd = {
+            let mut cmd = Command::new("cmd.exe");
+            cmd.args([
+                "/d",
+                "/c",
+                "echo error: unable to create file private: File exists 1>&2 & exit /b 0",
+            ]);
+            cmd
+        };
+        #[cfg(not(windows))]
+        let mut cmd = {
+            let mut cmd = Command::new("sh");
+            cmd.args([
+                "-c",
+                "echo 'error: unable to create file private: File exists' >&2; exit 0",
+            ]);
+            cmd
+        };
+        let err = run_checkout_write(&mut cmd).unwrap_err();
+        assert!(err.message.contains("检出错误"));
+        assert!(!err.message.contains("private"));
+    }
 
     #[test]
     fn cancellation_interrupts_a_blocked_read_before_any_output() {

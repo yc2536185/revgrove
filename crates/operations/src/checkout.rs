@@ -7,11 +7,43 @@ use super::{
 use revgrove_git::{
     CancelToken, FileIdentity, Repository, Result, journal::parallel_reads, run_operation,
 };
-use std::{fmt, path::PathBuf, process::Command};
+use std::{
+    fmt,
+    path::{Component, Path, PathBuf, Prefix},
+    process::Command,
+};
 mod advance;
 mod auto;
 mod content;
 mod progress;
+pub(crate) const NETWORK_WORKERS: usize = 4;
+
+pub(crate) fn unc_checkout(path: &Path) -> bool {
+    matches!(path.components().next(),
+        Some(Component::Prefix(prefix))
+            if matches!(prefix.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..)))
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn unc_detection_includes_git_slashes_but_not_local_or_device_paths() {
+    for name in [
+        r"\\server\share\demo",
+        "//server/share/demo",
+        r"\\?\UNC\server\share\demo",
+    ] {
+        assert!(unc_checkout(Path::new(name)), "{name}");
+    }
+    for name in [
+        r"C:\demo",
+        "C:/demo",
+        r"\\?\C:\demo",
+        r"\\.\device",
+        "relative",
+    ] {
+        assert!(!unc_checkout(Path::new(name)), "{name}");
+    }
+}
 pub use advance::CheckoutAdvance;
 pub use auto::AutoBranch;
 pub(crate) use progress::Reporter;
@@ -310,10 +342,42 @@ impl Operations<'_> {
         self.perform_scoped_checkout(plan, matches!(plan.action, CheckoutAction::Local(_)))
     }
 
-    fn checkout_command(&self, switching: bool, offline: bool) -> Command {
-        let mut cmd = self
-            .repo
-            .command(if switching { "switch" } else { "branch" });
+    pub(crate) fn write_checkout(&self, cmd: &mut Command) -> Result<()> {
+        self.check_cancellation()?;
+        revgrove_git::run_checkout_write(cmd)
+    }
+
+    fn network_checkout_default(&self, affected: usize) -> Result<bool> {
+        // Git still applies its threshold to the actual number of files
+        // it will materialize. Leave both explicit settings untouched.
+        if affected < 100 || !unc_checkout(&self.repo.root) {
+            return Ok(false);
+        }
+        let mut cmd = self.repo.command("config");
+        cmd.args([
+            "--name-only",
+            "--get-regexp",
+            r"^checkout\.(workers|thresholdforparallelism)$",
+        ]);
+        match run_operation(&mut cmd, None, self.cancel) {
+            Ok(_) => Ok(false),
+            Err(error) if error.kind == revgrove_git::ErrorKind::Git && error.code == Some(1) => {
+                Ok(true)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn checkout_command(&self, switching: bool, offline: bool, parallel: bool) -> Command {
+        let mut cmd = if switching && parallel {
+            let mut cmd = self.repo.command("-c");
+            cmd.arg(format!("checkout.workers={NETWORK_WORKERS}"))
+                .arg("switch");
+            cmd
+        } else {
+            self.repo
+                .command(if switching { "switch" } else { "branch" })
+        };
         cmd.env("GIT_NO_REPLACE_OBJECTS", "1");
         if offline {
             cmd.env("GIT_ALLOW_PROTOCOL", "")
@@ -331,19 +395,24 @@ impl Operations<'_> {
 
     fn perform_scoped_checkout(&self, plan: &CheckoutPlan, offline: bool) -> Result<String> {
         self.checkout_stage(CheckoutStage::Recheck);
-        if !matches!(plan.action, CheckoutAction::Local(_)) {
-            self.check_snapshot()?;
-        }
         let switching = plan.action.switches();
-        let mut cmd = self.checkout_command(switching, offline);
+        let parallel = if let CheckoutAction::Local(name) = &plan.action {
+            let (parallel, ((), (id, upstream, settings))) = parallel_reads(
+                || self.network_checkout_default(plan.affected().len()),
+                || parallel_reads(|| self.check_snapshot(), || self.local_metadata(name)),
+            )?;
+            let tracked = upstream.starts_with("refs/remotes/").then_some(upstream);
+            if id != plan.target || tracked != plan.tracked || settings != plan.settings {
+                return Err(invalid("目标分支或配置已变化，请重新预览"));
+            }
+            parallel
+        } else {
+            self.check_snapshot()?;
+            self.network_checkout_default(plan.affected().len())?
+        };
+        let mut cmd = self.checkout_command(switching, offline, parallel);
         let message = match &plan.action {
             CheckoutAction::Local(name) => {
-                let ((), (id, upstream, settings)) =
-                    parallel_reads(|| self.check_snapshot(), || self.local_metadata(name))?;
-                let tracked = upstream.starts_with("refs/remotes/").then_some(upstream);
-                if id != plan.target || tracked != plan.tracked || settings != plan.settings {
-                    return Err(invalid("目标分支或配置已变化，请重新预览"));
-                }
                 cmd.args(["--", name]);
                 format!("已切换到本地分支 {name}")
             }
@@ -381,7 +450,7 @@ impl Operations<'_> {
         if let Some(files) = &plan.files {
             files.verify_checkout_index(self)?;
         }
-        self.write(&mut cmd, None, &message).map_err(|mut error| {
+        self.write_checkout(&mut cmd).map_err(|mut error| {
             if error.kind != revgrove_git::ErrorKind::Cancelled {
                 error.message = format!(
                     "操作未完整成功。分支或工作树可能已变化，请先刷新核对。{}",
@@ -392,7 +461,14 @@ impl Operations<'_> {
         })?;
         self.checkout_stage(CheckoutStage::Verify);
         let cancel = CancelToken::new();
-        let fresh = self.repo.git().open(&self.repo.root, &cancel)?;
+        let (fresh, ()) = parallel_reads(
+            || self.repo.git().open(&self.repo.root, &cancel),
+            || {
+                plan.files
+                    .as_ref()
+                    .map_or(Ok(()), |f| f.verify_materialized(self))
+            },
+        )?;
         let matches = if switching {
             fresh.head.as_ref() == Some(&plan.target)
                 && fresh.branch.as_deref() == plan.action.branch()

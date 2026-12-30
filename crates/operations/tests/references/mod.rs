@@ -1,4 +1,5 @@
 mod management;
+mod retained;
 mod review;
 use super::{CancelToken, ErrorKind, Operations, Sandbox, fs};
 use revgrove_operations::ReferenceAction as Action;

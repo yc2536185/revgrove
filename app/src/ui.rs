@@ -253,6 +253,17 @@ impl Shell {
             w.prevent_default();
             return;
         }
+        if ev.keystroke.key == "escape"
+            && !ev.is_held
+            && let Some(pending) = &self.auto_branch_write
+            && pending.current(self.tabs.get(self.active))
+        {
+            pending.cancel_checks();
+            cx.stop_propagation();
+            w.prevent_default();
+            cx.notify();
+            return;
+        }
         if self.draft_keys(ev, w, cx) {
             return;
         }
@@ -708,18 +719,26 @@ impl Render for Shell {
                 .child(icon("\u{e8ab}").text_color(rgb(p.accent)))
                 .child(cut().flex_1().child(status))
                 .child(
-                    cut().child(if let Some(progress) = self.checkout_refresh_label() {
-                        progress
-                    } else if self.notice.is_empty() {
-                        if self.nav.compact {
-                            "Ctrl+P  快速切换      F5  刷新"
+                    cut().child(
+                        if let Some(pending) = self
+                            .auto_branch_write
+                            .as_ref()
+                            .filter(|p| p.current(self.tabs.get(self.active)))
+                        {
+                            pending.status()
+                        } else if let Some(progress) = self.checkout_refresh_label() {
+                            progress
+                        } else if self.notice.is_empty() {
+                            if self.nav.compact {
+                                "Ctrl+P  快速切换      F5  刷新"
+                            } else {
+                                "Shift + 单击  比较提交或选行      Ctrl+C  复制      F5  刷新"
+                            }
+                            .to_owned()
                         } else {
-                            "Shift + 单击  比较提交或选行      Ctrl+C  复制      F5  刷新"
-                        }
-                        .to_owned()
-                    } else {
-                        self.notice.clone()
-                    }),
+                            self.notice.clone()
+                        },
+                    ),
                 )
                 .child(self.activity_status(p, cx)),
         );

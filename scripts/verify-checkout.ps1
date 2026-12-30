@@ -109,7 +109,7 @@ $summary=foreach ($case in $meta.Scenarios) {
             if ($program -eq 'Rust' -and $expected -eq 'Success') {
                 $run=$trace.Metrics[-1]
                 if ($run.outcome -cne 'switched' -or $run.stages_us.switching -le 0 -or
-                    $run.affected -ne $r.Changed -or $run.commands -lt 1 -or
+                    $run.affected -ne $r.Changed -or $run.verified_paths -ne $run.affected -or $run.commands -lt 1 -or
                     ($case -in 'Dirty','Untracked' -and !$trace.ConfirmUtc) -or
                     ($case -notin 'Dirty','Untracked' -and $run.mode -cne 'direct')) {
                     throw "Incomplete Rust operation evidence for $case"

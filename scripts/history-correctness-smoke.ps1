@@ -372,11 +372,11 @@ function Test-HistoryHead {
     $headRow="commit-$depth"
     $first=Get-HistoryAuditState 'complete'
     if ($first.first -cne $tip -or $first.selected -cne $merge) {throw 'HEAD must be different from the first displayed commit'}
-    # The local group follows the folded worktree group. "newer" sorts
-    # before team/feature/current, so its two folders occupy rows 3 and 4.
+    # The two local folder levels precede "newer" in the tree. Git's
+    # underlying reference indices stay the same for selection and search.
     Invoke-HistoryAuditButton 'side-group-1'
+    Invoke-HistoryAuditButton 'ref-folder-2'
     Invoke-HistoryAuditButton 'ref-folder-3'
-    Invoke-HistoryAuditButton 'ref-folder-4'
     Invoke-HistoryAuditButton 'history-top'
     Wait-SgHistoryFrame $probe $layout ($probe.Clock.Elapsed.TotalSeconds+$TimeoutSeconds) -Present $tipRow,'history-head','ref-1' -Absent $headRow
     $top=Get-HistoryAuditState 'scroll-top'
@@ -386,8 +386,8 @@ function Test-HistoryHead {
     if ($picked.selected -cne $tip) {throw 'Could not select the newer branch'}
 
     # Both a closed namespace and a filter hide the checked out branch.
-    Invoke-HistoryAuditButton 'ref-folder-4'
     Invoke-HistoryAuditButton 'ref-folder-3'
+    Invoke-HistoryAuditButton 'ref-folder-2'
     Invoke-HistoryAuditButton 'side-group-1'
     Wait-SgHistoryFrame $probe $layout ($probe.Clock.Elapsed.TotalSeconds+$TimeoutSeconds) -Present 'side-filter' -Absent 'ref-1'
     Invoke-HistoryAuditButton 'side-filter'

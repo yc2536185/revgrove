@@ -94,6 +94,49 @@ fn late_ignored_files_are_not_replaced_even_after_preflight() {
 }
 
 #[test]
+fn checkout_never_accepts_an_index_replaced_after_the_two_parallel_queries() {
+    let s = Sandbox::new();
+    let target = topic(&s);
+    let repo = s.open();
+    let index = repo.git_dir.join("index");
+    let saved = s.base.join("saved-index");
+    let replaced = AtomicBool::new(false);
+    let result = Operations::new(&repo, &s.token)
+        .with_checkout_progress(&|p| {
+            if p.stage == CheckoutStage::Index && !replaced.swap(true, Ordering::SeqCst) {
+                fs::rename(&index, &saved).unwrap();
+                fs::copy(&saved, &index).unwrap();
+            }
+        })
+        .checkout_local_direct("source", &target);
+    assert!(replaced.into_inner());
+    assert!(result.is_err());
+    assert_eq!(s.open(), repo);
+    assert_eq!(fs::read(saved).unwrap(), fs::read(index).unwrap());
+    assert_eq!(fs::read(s.root.join("tracked")).unwrap(), b"old");
+}
+
+#[test]
+fn cancel_after_parallel_inspection_does_not_start_a_switch() {
+    let s = Sandbox::new();
+    let target = topic(&s);
+    let repo = s.open();
+    let token = CancelToken::new();
+    let started_write = AtomicBool::new(false);
+    let result = Operations::new(&repo, &token)
+        .with_checkout_progress(&|progress| match progress.stage {
+            CheckoutStage::Index => token.cancel(),
+            CheckoutStage::Switching => started_write.store(true, Ordering::SeqCst),
+            _ => {}
+        })
+        .checkout_local_direct("source", &target);
+    assert_eq!(result.unwrap_err().kind, ErrorKind::Cancelled);
+    assert!(!started_write.into_inner());
+    assert_eq!(s.open(), repo);
+    assert_eq!(s.index("tracked"), b"old");
+}
+
+#[test]
 fn recheck_file_identity_after_hash_and_index_identity_at_the_cancellation_boundary() {
     let s = Sandbox::new();
     let target = topic(&s);

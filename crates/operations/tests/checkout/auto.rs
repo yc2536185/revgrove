@@ -1,5 +1,6 @@
 use super::{CancelToken, ErrorKind, Operations, Sandbox, fs, topic};
-use revgrove_operations::AutoBranch;
+use revgrove_operations::{AutoBranch, CheckoutStage};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const BRANCH: &str = "feature/中文";
 const REMOTE: &str = "refs/remotes/origin/feature/中文";
@@ -13,6 +14,34 @@ fn remote(reference: &str, oid: &str) -> AutoBranch {
 
 fn commit(oid: &str) -> AutoBranch {
     AutoBranch::Commit { oid: oid.into() }
+}
+
+fn without_local_tip(s: &Sandbox) -> String {
+    let oid = topic(s);
+    // Keep the object reachable via the remote ref. The graph action only
+    // creates a name for commits that have no existing local branch.
+    s.git(&["update-ref", "-d", "refs/heads/source", &oid]);
+    oid
+}
+
+#[test]
+fn newly_arrived_local_tip_prevents_stale_graph_creation_without_switching() {
+    let s = Sandbox::new();
+    let oid = without_local_tip(&s);
+    let repo = s.open();
+    let arrived = AtomicBool::new(false);
+    let result = Operations::new(&repo, &s.token)
+        .with_checkout_progress(&|p| {
+            if p.stage == CheckoutStage::Recheck && !arrived.swap(true, Ordering::SeqCst) {
+                s.git(&["branch", "new/local", &oid]);
+            }
+        })
+        .auto_branch(commit(&oid));
+    assert!(arrived.into_inner());
+    assert!(result.unwrap_err().message.contains("已有本地分支"));
+    assert!(s.git(&["branch", "--list", "head-*"]).is_empty());
+    assert_eq!(tip(&s, "new/local"), oid);
+    assert_eq!(s.open(), repo);
 }
 
 fn tip(s: &Sandbox, name: &str) -> String {
@@ -50,6 +79,105 @@ fn slash_remote_and_branch_are_resolved_from_a_unique_fetch_mapping_offline() {
     );
     assert_eq!(fs::read(s.root.join("tracked")).unwrap(), b"new");
     assert_eq!(tip(&s, "main"), repo.head.unwrap());
+}
+
+#[test]
+fn graph_switch_checks_the_affected_files_once_and_reports_progress() {
+    let s = Sandbox::new();
+    let oid = without_local_tip(&s);
+    let repo = s.open();
+    let progress = std::sync::Mutex::new(Vec::new());
+    Operations::new(&repo, &s.token)
+        .with_checkout_progress(&|p| progress.lock().unwrap().push(p))
+        .auto_branch(commit(&oid))
+        .unwrap();
+    let events = progress.into_inner().unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|p| p.stage == CheckoutStage::Scope)
+            .count(),
+        1
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|p| p.stage == CheckoutStage::Switching)
+            .count(),
+        1
+    );
+    let end = events.last().unwrap();
+    assert_eq!(end.stage, CheckoutStage::Finished);
+    assert_eq!(end.counts.affected, 3);
+    assert_eq!(end.counts.verified_paths, 3);
+    assert_eq!(end.counts.file_checks, 9);
+    assert_eq!(end.counts.hashed_files, 1);
+    assert_eq!(s.open().head, Some(oid));
+}
+
+#[test]
+fn graph_checkout_cancellation_before_git_leaves_both_heads_and_the_index_unchanged() {
+    let s = Sandbox::new();
+    let oid = without_local_tip(&s);
+    let repo = s.open();
+    let token = CancelToken::new();
+    let error = Operations::new(&repo, &token)
+        .with_checkout_progress(&|p| {
+            if p.stage == CheckoutStage::Switching {
+                token.cancel();
+            }
+        })
+        .auto_branch(commit(&oid))
+        .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Cancelled);
+    assert_eq!(s.open(), repo);
+    assert!(s.git(&["branch", "--list", "head-*"]).is_empty());
+    assert_eq!(s.index("tracked"), b"old");
+}
+
+#[test]
+fn graph_checkout_rechecks_the_index_even_at_the_write_boundary() {
+    let s = Sandbox::new();
+    let oid = without_local_tip(&s);
+    let repo = s.open();
+    let changed = AtomicBool::new(false);
+    let result = Operations::new(&repo, &s.token)
+        .with_checkout_progress(&|p| {
+            if p.stage == CheckoutStage::Switching && !changed.swap(true, Ordering::SeqCst) {
+                s.git(&["update-index", "--assume-unchanged", "tracked"]);
+                s.write("tracked", b"late edit");
+            }
+        })
+        .auto_branch(commit(&oid));
+    assert!(changed.into_inner() && result.is_err());
+    assert_eq!(s.open(), repo);
+    assert!(s.git(&["branch", "--list", "head-*"]).is_empty());
+    assert_eq!(fs::read(s.root.join("tracked")).unwrap(), b"late edit");
+}
+
+#[test]
+fn late_untracked_tree_still_vetoes_switch_and_is_never_stashed() {
+    let s = Sandbox::new();
+    let oid = without_local_tip(&s);
+    let repo = s.open();
+    let changed = AtomicBool::new(false);
+    let message = Operations::new(&repo, &s.token)
+        .with_checkout_progress(&|p| {
+            if p.stage == CheckoutStage::Recheck
+                && p.done == 0
+                && !changed.swap(true, Ordering::SeqCst)
+            {
+                fs::create_dir(s.root.join("folder")).unwrap();
+                s.write("folder/loose", b"untracked");
+            }
+        })
+        .auto_branch(commit(&oid))
+        .unwrap();
+    assert!(changed.into_inner() && message.contains("未切换"));
+    assert_eq!(s.open(), repo);
+    assert_eq!(tip(&s, &format!("head-{}", &oid[..12])), oid);
+    assert_eq!(fs::read(s.root.join("folder/loose")).unwrap(), b"untracked");
+    assert!(s.git(&["stash", "list"]).is_empty());
 }
 
 #[test]
@@ -106,6 +234,10 @@ fn hidden_untracked_and_then_staged_edits_create_only_and_preserve_both_trees() 
     fs::remove_file(s.root.join("中文 [1]")).unwrap();
     s.write("unrelated", b"staged");
     s.git(&["add", "unrelated"]);
+    let id = String::from_utf8(s.git(&["rev-parse", "source^"]))
+        .unwrap()
+        .trim()
+        .to_owned();
     let message = ops.auto_branch(commit(&id)).unwrap();
     assert!(message.contains("未切换"));
     assert_eq!(tip(&s, &format!("head-{}", &id[..12])), id);
@@ -231,7 +363,7 @@ fn collisions_never_reuse_or_reset_an_existing_branch_or_overwrite_its_config() 
 #[test]
 fn clean_status_cannot_override_ignored_destinations_or_hidden_index_flags() {
     let s = Sandbox::new();
-    let id = topic(&s);
+    let id = without_local_tip(&s);
     let repo = s.open();
     let ops = Operations::new(&repo, &s.token);
     s.write("generated", b"ignored");

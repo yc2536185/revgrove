@@ -344,7 +344,7 @@ foreach ($row in $windows.Results) {
 
 Assert-ReleaseDigest 'Windows report' (Get-FileHash -LiteralPath $WindowReport).Hash $windowDigest
 $checkoutEvidence=@()
-if ($CheckoutRuns -or $package.Version -ceq '0.4.4') {
+if ($CheckoutRuns -or [version]$package.Version -ge [version]'0.4.4') {
     if (!$CheckoutRuns) {throw 'Provide -CheckoutRuns with the real Windows branch comparison directories.'}
     $seenTransport=@{}
     $checkoutEvidence=@(foreach ($folder in $CheckoutRuns) {

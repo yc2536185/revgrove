@@ -13,8 +13,8 @@ function Get-SgPreviousVersion([string]$Version) {
 }
 
 function Get-SgReleaseDigest([string]$Version) {
-    # Known predecessor executables used only by opt-in compatibility tests.
-    # These pins are not releases of RevGrove and confer no publication rights.
+    # Executable hashes used only by opt-in compatibility tests. The first
+    # public RevGrove build is 0.4.4. Older pins belong to the predecessor.
     switch ($Version) {
         '0.2.0' {return 'FBC35900D924EEA47AF03CD2670EF89804E5BD83405BBA365344E6688E0D129B'}
         '0.3.0' {return 'F15BFA3F49CA465CBF980BB6163F03BE4A6174E86751FC1320D86563460A0286'}
@@ -22,6 +22,7 @@ function Get-SgReleaseDigest([string]$Version) {
         '0.4.1' {return '5381E7A762A9EFA58F1CC0754606BC674EC18B0B200B0AF5D6D7F73A728C45B6'}
         '0.4.2' {return '3428D0CB1032DFA3E45F933CD31C6B0829ACDD20AFD837616796363CBEED5506'}
         '0.4.3' {return '3F1F6C5CF44587A74CA11E4971CF03F2FCFE536D1AF1B1677DB973F11A5AD0FF'}
+        '0.4.4' {return '560BD75C5310647913BBC28F666ED14EA726567D986133B136556F1DD1F2B226'}
     }
     # For later patches use the preceding release's checked-in evidence.
     # Never infer trust from the executable's version or a sidecar in dist.

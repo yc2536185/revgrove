@@ -45,23 +45,43 @@ pub(crate) fn init(root: &Path) -> Repository {
             git.env_remove(name);
         }
     }
-    let out = git
-        .current_dir(root)
+    git.current_dir(root)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env(
             "GIT_CONFIG_GLOBAL",
             if cfg!(windows) { "NUL" } else { "/dev/null" },
         )
-        .env("GIT_ALLOW_PROTOCOL", "file")
-        .args(["init", "-q", "--template=", "-b", "main"])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+        .env("GIT_ALLOW_PROTOCOL", "file");
+    crate::fixture_git::run(&mut git, &["init", "-q", "--template=", "-b", "main"]);
     Git::default().open(root, &CancelToken::new()).unwrap()
+}
+
+#[test]
+fn fixture_process_errors_identify_the_failure_without_arguments_or_output() {
+    let message = std::panic::catch_unwind(|| {
+        let mut git = Command::new("git");
+        git.env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env(
+                "GIT_CONFIG_GLOBAL",
+                if cfg!(windows) { "NUL" } else { "/dev/null" },
+            );
+        crate::fixture_git::run(&mut git, &["--private-fixture-argument"]);
+    })
+    .unwrap_err();
+    let text = message.downcast_ref::<String>().unwrap();
+    for field in [
+        "fixture git other exit",
+        "pid=",
+        "code=",
+        "0x",
+        "elapsed_us=",
+        "stderr_bytes=",
+    ] {
+        assert!(text.contains(field), "{field}");
+    }
+    assert!(!text.contains("private-fixture-argument"));
+    assert!(!text.contains("usage:"));
 }
 
 #[test]

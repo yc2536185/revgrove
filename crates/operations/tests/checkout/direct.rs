@@ -116,6 +116,8 @@ fn each_shared_parent_is_independently_checked_once_per_pass() {
     assert_eq!(end.counts.directory_checks, 2 * 5);
     assert_eq!(end.counts.file_checks, 2 * 64);
     assert_eq!(end.counts.affected, 64);
+    assert_eq!(end.counts.verified_paths, 64);
+    assert_eq!(end.counts.verified_removals, 0);
     assert_eq!(end.counts.index_entries, 64);
     assert_eq!(end.counts.hashed_files, 64);
     assert_eq!(end.counts.converted_files, 0);

@@ -1,6 +1,7 @@
 //! Local references are always addressed in their full namespace. Branch
-//! operations go through git branch so Git keeps branch config and reflogs
-//! consistent. Deleting a tag uses the tag object's exact old value.
+//! operations normally use git branch for config and reflog maintenance.
+//! An unconfigured head-<id> with a duplicate local tip can instead be
+//! removed in a transaction that verifies both full object IDs.
 use super::{Operations, invalid};
 use revgrove_git::{ErrorKind, FileIdentity, Repository, Result, run_operation};
 use std::{fmt, path::PathBuf};
@@ -46,6 +47,12 @@ struct Record {
     checkout: Option<PathBuf>,
 }
 
+fn graph_branch_at(name: &str, oid: &str) -> bool {
+    matches!(oid.len(), 40 | 64)
+        && oid.bytes().all(|b| b.is_ascii_hexdigit())
+        && name.strip_prefix("head-") == oid.get(..12)
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct ReferencePlan {
     action: ReferenceAction,
@@ -53,6 +60,7 @@ pub struct ReferencePlan {
     ids: [FileIdentity; 3],
     selected: Option<Record>,
     upstream: Option<Record>,
+    retained: Option<review::RetainedHead>,
     // May contain personal descriptions. Compare without logging the values.
     branch_settings: Vec<Vec<u8>>,
     summary: String,
@@ -82,6 +90,9 @@ impl Operations<'_> {
 
     pub fn reference_execute(&self, shown: &ReferencePlan) -> Result<String> {
         self.guarded(|| {
+            if let Some(retained) = &shown.retained {
+                return self.delete_retained_head(shown, retained);
+            }
             if shown.owner != *self.repo || &self.prepare_reference(&shown.action)? != shown {
                 return Err(invalid("仓库、引用或合并状态已变化，请重新预览"));
             }
@@ -143,6 +154,14 @@ impl Operations<'_> {
     }
 
     pub(super) fn prepare_reference(&self, action: &ReferenceAction) -> Result<ReferencePlan> {
+        self.prepare_reference_inner(action, false)
+    }
+
+    fn prepare_reference_inner(
+        &self,
+        action: &ReferenceAction,
+        heads_locked: bool,
+    ) -> Result<ReferencePlan> {
         self.check_idle()?;
         let mut plan = ReferencePlan {
             action: action.clone(),
@@ -150,6 +169,7 @@ impl Operations<'_> {
             ids: self.checkout_ids()?,
             selected: None,
             upstream: None,
+            retained: None,
             branch_settings: Vec::new(),
             summary: String::new(),
         };
@@ -186,7 +206,24 @@ impl Operations<'_> {
                     .head
                     .as_deref()
                     .ok_or_else(|| invalid("没有当前提交可用于合并检查"))?;
-                self.require_merged(&branch.object, head)?;
+                if !self.merged_into(&branch.object, head)? {
+                    if !branch.upstream.is_empty()
+                        || !graph_branch_at(name, &branch.object)
+                        || !self.branch_settings(name)?.is_empty()
+                    {
+                        return Err(invalid(
+                            "分支尚未合并至当前提交，不能安全删除。请先确认并合并需要保留的提交。",
+                        ));
+                    }
+                    let retained = self.review_retained_head(name, &branch.object, heads_locked)?;
+                    plan.summary = format!(
+                        "删除临时分支 {name}？\n{}\n此提交未合入当前分支，但本地分支 {} 也指向同一提交。\n仅删除临时分支和它的引用日志，保留该提交和其他工作树。",
+                        branch.object, retained.keeper
+                    );
+                    plan.selected = Some(branch);
+                    plan.retained = Some(retained);
+                    return Ok(plan);
+                }
                 if !branch.upstream.is_empty() {
                     let upstream = self
                         .record(&branch.upstream)?
@@ -341,7 +378,7 @@ impl Operations<'_> {
         }
         let current = self.repo.branch.as_deref() == Some(name);
         if current && !rename {
-            return Err(invalid("不能删除当前分支"));
+            return Err(invalid("不能删除当前分支，请先切换到其他本地分支"));
         }
         let trees = self.repo.worktrees(self.cancel)?;
         if let Some(tree) = trees.iter().find(|tree| {
@@ -363,6 +400,15 @@ impl Operations<'_> {
     }
 
     fn require_merged(&self, object: &str, target: &str) -> Result<()> {
+        if !self.merged_into(object, target)? {
+            return Err(invalid(
+                "分支尚未合并至当前提交或已配置的上游，禁止强制删除",
+            ));
+        }
+        Ok(())
+    }
+
+    fn merged_into(&self, object: &str, target: &str) -> Result<bool> {
         let mut cmd = self.repo.command("merge-base");
         cmd.env("GIT_NO_REPLACE_OBJECTS", "1");
         match run_operation(
@@ -370,15 +416,17 @@ impl Operations<'_> {
             None,
             self.cancel,
         ) {
-            Ok(_) => Ok(()),
-            Err(e) if e.code == Some(1) => Err(invalid(
-                "分支尚未合并至当前提交或已配置的上游，禁止强制删除",
-            )),
+            Ok(_) => Ok(true),
+            Err(e) if e.kind == ErrorKind::Git && e.code == Some(1) => Ok(false),
             Err(e) => Err(e),
         }
     }
 
     fn ensure_vacant(&self, full: &str) -> Result<()> {
+        self.check_ref_availability(full, None)
+    }
+
+    pub(super) fn check_ref_availability(&self, full: &str, graph_oid: Option<&str>) -> Result<()> {
         let namespace = if full.starts_with("refs/heads/") {
             "refs/heads/"
         } else {
@@ -386,7 +434,7 @@ impl Operations<'_> {
         };
         let mut cmd = self.repo.command("for-each-ref");
         let data = run_operation(
-            cmd.args(["--format=%(refname)", "--", namespace]),
+            cmd.args(["--format=%(refname)%00%(objectname)", "--", namespace]),
             None,
             self.cancel,
         )?;
@@ -399,7 +447,15 @@ impl Operations<'_> {
             }
         };
         let wanted = normalized(full);
-        for other in names.lines() {
+        for line in names.lines() {
+            let (other, id) = line
+                .split_once('\0')
+                .ok_or_else(|| invalid("无法确认引用内容"))?;
+            if graph_oid == Some(id) {
+                return Err(invalid(
+                    "该提交已有本地分支，请刷新后双击该分支。未创建临时分支。",
+                ));
+            }
             let other = normalized(other);
             if PathBuf::from(&other).starts_with(&wanted)
                 || PathBuf::from(&wanted).starts_with(&other)

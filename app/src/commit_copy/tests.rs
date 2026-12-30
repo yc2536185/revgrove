@@ -22,8 +22,7 @@ fn git(dir: &Path, args: &[&str]) {
             cmd.env_remove(key);
         }
     }
-    let status = cmd
-        .current_dir(dir)
+    cmd.current_dir(dir)
         .env("GIT_CONFIG_GLOBAL", "NUL")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_ALLOW_PROTOCOL", "file")
@@ -38,12 +37,8 @@ fn git(dir: &Path, args: &[&str]) {
             "core.hooksPath=disabled",
             "-c",
             "commit.gpgSign=false",
-        ])
-        .args(args)
-        .output()
-        .unwrap()
-        .status;
-    assert!(status.success());
+        ]);
+    crate::fixture_git::run(&mut cmd, args);
 }
 
 impl Sample {

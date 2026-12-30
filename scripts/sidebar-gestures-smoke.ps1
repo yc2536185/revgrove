@@ -168,20 +168,23 @@ try {
     Invoke-CheckoutClick 'side-group-0'
     Wait-Sidebar 'worktrees folded before choosing the relocated local header' @('tab-current-0','side-group-1') @('wt-0','wt-1')
     Invoke-CheckoutClick 'side-group-1'
-    Wait-Sidebar 'local team directory folded' @('ref-0','ref-folder-3') @('ref-folder-4',$current)
-    Invoke-CheckoutClick 'ref-folder-3'
-    Wait-Sidebar 'nested dev directory folded' @('ref-folder-4') @($current)
+    Wait-Sidebar 'local team directory folded' @('ref-0','ref-folder-2') @('ref-folder-3',$current)
+    if ((Get-CheckoutRegion 'ref-folder-2')[1] -ge (Get-CheckoutRegion 'ref-0')[1]) {
+        throw 'Local folder must be above the plain branch'
+    }
+    Invoke-CheckoutClick 'ref-folder-2'
+    Wait-Sidebar 'nested dev directory folded' @('ref-folder-3') @($current)
     Invoke-CheckoutClick 'side-filter'
     Send-CheckoutFieldText 'side-filter' 'side-flat' 'tracked/clean'
-    Wait-Sidebar 'search bypasses closed remote group and folders' @('side-clear',$clean) @('ref-folder-3',$current,$dirty)
+    Wait-Sidebar 'search bypasses closed remote group and folders' @('side-clear',$clean) @('ref-folder-2','ref-folder-3',$current,$dirty)
     Invoke-CheckoutClick 'side-clear'
-    Wait-Sidebar 'clearing search restores manual choices' @('ref-folder-3','ref-folder-4') @('side-clear',$current,$clean)
+    Wait-Sidebar 'clearing search restores manual choices' @('ref-folder-2','ref-folder-3') @('side-clear',$current,$clean)
     Invoke-CheckoutClick 'history-head'
     Wait-Sidebar 'HEAD expands exact current ancestors' @($current,'side-current-selected') @($clean,'wt-0')
     Invoke-SidebarRefresh
-    Wait-Sidebar 'F5 retains explicit local expansion' @($current,'ref-folder-3','ref-folder-4') @($clean,'wt-0')
+    Wait-Sidebar 'F5 retains explicit local expansion' @($current,'ref-folder-2','ref-folder-3') @($clean,'wt-0')
     Invoke-CheckoutClick 'side-group-1'
-    Wait-Sidebar 'local rows folded before choosing the relocated remote header' @('side-group-2') @($current,'ref-0','ref-folder-3','ref-folder-4')
+    Wait-Sidebar 'local rows folded before choosing the relocated remote header' @('side-group-2') @($current,'ref-0','ref-folder-2','ref-folder-3')
     Invoke-CheckoutClick 'side-group-2'
     Wait-Sidebar 'remote root folded' @('ref-folder-3') @('ref-folder-4',$clean,$dirty)
     Invoke-CheckoutClick 'ref-folder-3'

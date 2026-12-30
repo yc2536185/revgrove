@@ -4,9 +4,9 @@
 
 ```powershell
 .\scripts\build.ps1 -Offline -Test -Lint -Package -Jobs 4
-$release = '.\dist\v0.4.4'
-.\scripts\verify-package.ps1 -Bundle "$release\RevGrove-v0.4.4-win-x64.zip" -ExpectedSha256 $expected -ExpandedRoot "$release\RevGrove-win-x64"
-.\scripts\portable-smoke.ps1 -Bundle "$release\RevGrove-v0.4.4-win-x64.zip" -ExpectedSha256 $expected -GitExe (Get-Command git.exe).Source
+$release = '.\dist\v0.4.5'
+.\scripts\verify-package.ps1 -Bundle "$release\RevGrove-v0.4.5-win-x64.zip" -ExpectedSha256 $expected -ExpandedRoot "$release\RevGrove-win-x64"
+.\scripts\portable-smoke.ps1 -Bundle "$release\RevGrove-v0.4.5-win-x64.zip" -ExpectedSha256 $expected -GitExe (Get-Command git.exe).Source
 ```
 
 参数 -Separate 允许在 dist/independent 下另行打包。发布准备时，应在独立环境重建并比对两份 ZIP。清单会记录应用名、工具版本、依赖、许可和文件摘要。包内文档使用区分大小写的本地相对链接。运行记录、私有工具、工作目录和用户配置不进入包。

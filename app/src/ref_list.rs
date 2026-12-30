@@ -4,6 +4,8 @@ use revgrove_git::{Ref, RefKind, Worktree};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
+const FOLDER_DEPTH: usize = 6;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord)]
 pub enum Group {
     Trees,
@@ -115,7 +117,7 @@ impl Filter {
             return false;
         }
         self.closed[Group::Local as usize] = false;
-        for (slash, _) in item.name.match_indices('/').take(6) {
+        for (slash, _) in item.name.match_indices('/').take(FOLDER_DEPTH) {
             self.folder_overrides
                 .insert((Group::Local, item.name[..slash].to_owned()));
         }
@@ -196,7 +198,23 @@ impl Filter {
                 continue;
             }
             if group == Group::Trees {
-                out.extend(entries.iter().copied().map(Row::Tree));
+                // A worktree row is an actual checkout, never a synthetic
+                // folder. Group by the checked out branch, keeping Git's
+                // original indices for opening, selection and occupancy.
+                let nested =
+                    |i: &usize| trees[*i].branch.as_deref().is_some_and(|b| b.contains('/'));
+                if self.flat || query {
+                    out.extend(entries.iter().copied().map(Row::Tree));
+                } else {
+                    out.extend(entries.iter().copied().filter(nested).map(Row::Tree));
+                    out.extend(
+                        entries
+                            .iter()
+                            .copied()
+                            .filter(|i| !nested(i))
+                            .map(Row::Tree),
+                    );
+                }
                 continue;
             }
             if group == Group::Pinned {
@@ -211,6 +229,11 @@ impl Filter {
             // Git sorts bytewise by full name. All names under a given
             // directory prefix are therefore contiguous in our filtered list.
             let mut parents: Vec<(&str, usize, bool)> = vec![];
+            // Delay only direct children, not entire subtrees. Flush them
+            // when leaving their parent, after all its subfolders. This keeps
+            // sibling order without sorting or renumbering the shared refs.
+            let folders_first = group == Group::Local && !self.flat && !query;
+            let mut leaves: [Vec<Row>; FOLDER_DEPTH + 1] = Default::default();
             for &index in entries {
                 if index % 128 == 0 && cancelled() {
                     return vec![];
@@ -220,9 +243,14 @@ impl Filter {
                 let mut depth = 0;
                 let mut hidden = false;
                 if !self.flat && !query {
-                    for (slash, _) in name.match_indices('/').take(6) {
+                    for (slash, _) in name.match_indices('/').take(FOLDER_DEPTH) {
                         let key = &name[..slash];
                         if parents.get(depth).is_none_or(|p| p.0 != key) {
+                            if folders_first {
+                                for rows in leaves[depth + 1..].iter_mut().rev() {
+                                    out.append(rows);
+                                }
+                            }
                             parents.truncate(depth);
                             let fold = self.folder_closed(group, key);
                             parents.push((key, out.len(), fold));
@@ -251,13 +279,21 @@ impl Filter {
                     } else {
                         None
                     };
-                    out.push(Row::Leaf {
+                    let row = Row::Leaf {
                         index,
                         depth,
                         offset,
                         checkout,
-                    })
+                    };
+                    if folders_first {
+                        leaves[depth].push(row);
+                    } else {
+                        out.push(row);
+                    }
                 }
+            }
+            for rows in leaves.iter_mut().rev() {
+                out.append(rows);
             }
         }
         out
@@ -294,6 +330,79 @@ mod tests {
             current: false,
         }
     }
+    #[test]
+    fn local_folders_precede_leaf_siblings_without_reindexing_worktrees() {
+        let refs = [
+            "aaa",
+            "abc/0",
+            "abc/team/a",
+            "abc/team/组/1",
+            "abc/z",
+            "beta",
+            "末/尾",
+        ]
+        .map(|name| item(name, RefKind::Local));
+        let trees = ["aaa", "末/尾", "beta", "abc/team/a"].map(|name| Worktree {
+            path: name.into(),
+            head: Some("a".repeat(40)),
+            branch: Some(name.into()),
+            bare: false,
+            detached: false,
+            locked: None,
+            prunable: None,
+        });
+        let mut f = Filter::default();
+        f.closed[Group::Trees as usize] = false;
+        f.closed[Group::Local as usize] = false;
+        let rows = f.rows(&trees, &refs, || false);
+        assert!(matches!(
+            &rows[1..5],
+            [Row::Tree(1), Row::Tree(3), Row::Tree(0), Row::Tree(2)]
+        ));
+        assert!(matches!(&rows[6..10], [
+            Row::Folder { prefix, total: 4, .. }, Row::Folder { total: 1, .. },
+            Row::Leaf { index: 0, .. }, Row::Leaf { index: 5, .. }
+        ] if prefix == "abc"));
+        for key in ["abc", "abc/team", "abc/team/组", "末"] {
+            f.toggle(Group::Local, key.into());
+        }
+        let indices = |f: &Filter| {
+            f.rows(&trees, &refs, || false)
+                .into_iter()
+                .filter_map(|row| {
+                    if let Row::Leaf {
+                        index, checkout, ..
+                    } = row
+                    {
+                        Some((index, checkout))
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            indices(&f),
+            [
+                (3, None),
+                (2, Some(3)),
+                (1, None),
+                (4, None),
+                (6, Some(1)),
+                (0, Some(0)),
+                (5, Some(2))
+            ]
+        );
+        f.flat = true;
+        assert_eq!(
+            indices(&f).iter().map(|e| e.0).collect::<Vec<_>>(),
+            (0..7).collect::<Vec<_>>()
+        );
+        f.flat = false;
+        f.text = "abc".into();
+        assert_eq!(indices(&f), [(1, None), (2, Some(3)), (3, None), (4, None)]);
+    }
+
     #[test]
     fn a_fresh_outline_folds_all_branch_levels_and_search_never_changes_the_choices() {
         let trees = [Worktree {

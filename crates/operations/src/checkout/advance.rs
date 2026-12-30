@@ -346,7 +346,8 @@ impl Operations<'_> {
                 "--",
                 &plan.refs.tip,
             ]);
-        self.write(&mut cmd, None, "")?;
+        self.write_checkout(&mut cmd)?;
+        next.verify_materialized(self)?;
         let final_repo = self.repo.git().open(&self.repo.root, self.cancel)?;
         let end = Operations::new(&final_repo, self.cancel);
         end.after_switch(plan, true)?;

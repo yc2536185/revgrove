@@ -4,6 +4,7 @@ mod advance;
 mod auto;
 mod direct;
 mod direct_guards;
+mod materialized;
 
 fn topic(s: &Sandbox) -> String {
     s.seed(".gitignore", b"generated\n");

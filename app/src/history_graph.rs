@@ -444,14 +444,9 @@ impl RowTarget {
                     self.commit.parents.len(),
                     self.commit.subject,
                 );
-                if !s.actions.readonly
-                    && !t.demo
-                    && t.repo.as_ref().is_some_and(|r| !r.bare)
-                    && let Some(prefix) = self.commit.id.get(..12)
-                {
-                    label.push_str(&format!(
-                        "\n双击节点或提交摘要，创建并切换到 head-{prefix}\n有未提交改动时仅创建分支"
-                    ));
+                if !s.actions.readonly && !t.demo && t.repo.as_ref().is_some_and(|r| !r.bare) {
+                    label.push('\n');
+                    label.push_str(&crate::auto_branch::graph_tip_hint(t, &self.commit.id));
                 }
                 Some(label)
             }

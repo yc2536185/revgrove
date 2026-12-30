@@ -24,7 +24,11 @@ pub enum Payload {
     Outline(Vec<crate::sidebar::OutlineRow>),
     Inspect(crate::file_inspect::Rows),
     FileRevision(Box<crate::file_inspect::RevisionResult>),
-    Status(Arc<[Change]>, crate::conflict::Indicator),
+    Status {
+        changes: Arc<[Change]>,
+        operation: crate::conflict::Indicator,
+        read_started: Instant,
+    },
     Files(Vec<Change>),
     CommitInfo(Result<Arc<revgrove_git::CommitDetails>, String>),
     Patch(Arc<DiffDocument>),

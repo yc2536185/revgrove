@@ -1,6 +1,6 @@
 //! Preflight all selected local branches together. One native non-force
 //! command lets Git handle per-branch configuration and reflog cleanup.
-use super::{Operations, Record, invalid};
+use super::{Operations, Record, ReferenceAction, ReferencePlan, graph_branch_at, invalid};
 use revgrove_git::{CancelToken, ErrorKind, FileIdentity, Repository, Result, run_operation};
 #[path = "batch/outcome.rs"]
 mod outcome;
@@ -12,6 +12,7 @@ use std::{
 
 #[derive(PartialEq, Eq)]
 pub struct DeleteBranchesPlan {
+    single: Option<Box<ReferencePlan>>,
     owner: Repository,
     ids: [FileIdentity; 3],
     targets: Vec<(String, String)>,
@@ -82,6 +83,29 @@ impl Operations<'_> {
             .any(|(name, _)| DeleteBranchesPlan::protected(name))
         {
             return Err(invalid("本机恢复分支不参与批量删除"));
+        }
+        // Selecting a single graph branch in the manager must give the same
+        // review as the row action. Never use an anchor another target in
+        // the batch could delete, and bind the exact tip the user selected.
+        if let [(name, oid)] = targets
+            && graph_branch_at(name, oid)
+        {
+            let single =
+                self.prepare_reference(&ReferenceAction::DeleteBranch { name: name.clone() })?;
+            if single.selected.as_ref().is_none_or(|r| &r.object != oid) {
+                return Err(invalid("临时分支已变化，请重新选择"));
+            }
+            if single.retained.is_some() {
+                return Ok(DeleteBranchesPlan {
+                    owner: self.repo.clone(),
+                    ids: single.ids,
+                    targets: targets.to_vec(),
+                    upstreams: Vec::new(),
+                    settings: Vec::new(),
+                    summary: single.summary.clone(),
+                    single: Some(Box::new(single)),
+                });
+            }
         }
         let mut requested = BTreeMap::new();
         for (name, oid) in targets {
@@ -161,6 +185,7 @@ impl Operations<'_> {
             confirmed.len()
         );
         Ok(DeleteBranchesPlan {
+            single: None,
             owner: self.repo.clone(),
             ids: self.checkout_ids()?,
             targets: confirmed,
@@ -180,6 +205,10 @@ impl Operations<'_> {
         &self,
         plan: &DeleteBranchesPlan,
     ) -> (Result<String>, Option<DeleteBranchesReport>) {
+        if let Some(single) = &plan.single {
+            // reference_execute acquires the same common-directory guard.
+            return (self.reference_execute(single), None);
+        }
         let mut attempted = false;
         let mut report = None;
         let result = self.guarded(|| {

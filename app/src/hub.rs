@@ -138,6 +138,9 @@ pub struct Hub {
     loading: bool,
     error: String,
     filter: String,
+    // The graph supplies a commit ID. Names, notes and checkout paths that
+    // happen to contain that ID must not become switch candidates.
+    exact_tip: bool,
     query: Entity<TextInput>,
     scroll: UniformListScrollHandle,
 }
@@ -200,6 +203,9 @@ impl Hub {
                 .iter()
                 .enumerate()
                 .filter(|(_, r)| {
+                    if self.exact_tip && r.id != self.filter {
+                        return false;
+                    }
                     (r.kind == RefKind::Tag) == (self.page == Page::Tags)
                         && self.links.matches(self.scope, r)
                         && (matches(&r.name)
@@ -433,6 +439,7 @@ impl Shell {
             let filter = input.read(cx).content.trim().to_lowercase();
             if filter != h.filter {
                 h.filter = filter;
+                h.exact_tip = false;
                 h.reset_rows();
                 cx.notify();
             }
@@ -473,6 +480,7 @@ impl Shell {
             rows_revision: 0,
             error: String::new(),
             filter: String::new(),
+            exact_tip: false,
             query: search,
             scroll: UniformListScrollHandle::new(),
             request: Request::default(),
@@ -484,6 +492,27 @@ impl Shell {
         self.focus.focus(w, cx);
         cx.notify();
     }
+    /// Keep the normal branch actions, occupancy checks and selection guards.
+    /// The user can clear the visible commit filter to see all branches again.
+    pub(crate) fn open_matching_local_branches(
+        &mut self,
+        oid: &str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_hub(Page::Branches, w, cx);
+        if let Some(h) = self.hub.as_mut().filter(|h| h.page == Page::Branches) {
+            h.scope = ScopeFilter::Local;
+            h.filter = oid.to_owned();
+            h.exact_tip = true;
+            h.query
+                .update(cx, |input, cx| input.set_value(oid.to_owned(), w, cx));
+            h.reset_rows();
+            self.notice = "该提交对应多个本地分支，请双击要切换的分支".into();
+            cx.notify();
+        }
+    }
+
     pub fn open_hub_target(
         &mut self,
         page: Page,

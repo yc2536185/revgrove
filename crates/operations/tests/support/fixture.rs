@@ -1,4 +1,6 @@
 //! Shared, per-test Git fixture. Control repositories are always local and disposable.
+#[path = "fixture_git.rs"]
+mod fixture_git;
 use revgrove_diff::DiffDocument;
 use revgrove_git::{CancelToken, Change, DiffTarget, Git, Repository};
 use std::{
@@ -52,7 +54,7 @@ impl Sandbox {
 
     pub fn git(&self, args: &[&str]) -> Vec<u8> {
         let mut cmd = Command::new("git");
-        cmd.current_dir(&self.root).args(args);
+        cmd.current_dir(&self.root);
         for key in [
             "GIT_DIR",
             "GIT_WORK_TREE",
@@ -61,13 +63,7 @@ impl Sandbox {
         ] {
             cmd.env_remove(key);
         }
-        let out = cmd.output().unwrap();
-        assert!(
-            out.status.success(),
-            "git {args:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        out.stdout
+        fixture_git::run(&mut cmd, args)
     }
 
     pub fn open(&self) -> Repository {

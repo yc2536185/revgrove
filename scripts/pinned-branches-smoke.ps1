@@ -207,14 +207,17 @@ function Open-PinLocalGroup([int]$MainIndex,[switch]$OnlyMain) {
     Invoke-PinClick 'side-group-1'
     Wait-PinFrame -Present "ref-$MainIndex"
     if ($OnlyMain) {return}
-    # In both fixtures team/ is immediately below main. The row number
-    # depends on the number of visible shortcuts and worktrees.
+    # team/ is the first folder. The large fixture also has zz/ and
+    # child before main, so use the group header rather than main's neighbour.
     $frame=Read-PinLayout
-    $anchor=$frame["ref-$MainIndex"]
+    $header=$frame['side-group-1']
+    $mainY=$frame["ref-$MainIndex"][1]
     $folder=@($frame.Keys | Where-Object {
-        $_ -cmatch '^ref-folder-\d+$' -and [math]::Abs($frame[$_][1]-$anchor[1]-$anchor[3]) -le 1
-    })
-    Assert-PinResult ($folder.Count -eq 1) "$phase folded team directory immediately below main"
+        $_ -cmatch '^ref-folder-\d+$' -and $frame[$_][1] -gt $header[1] -and $frame[$_][1] -lt $mainY
+    } | Sort-Object {$frame[$_][1]})
+    Assert-PinResult ($folder.Count -gt 0) "$phase folded team directory before main"
+    $first=$frame[$folder[0]]
+    Assert-PinResult ([math]::Abs($first[1]-$header[1]-$first[3]) -le 1) "$phase first local row is a folder"
     Invoke-PinClick $folder[0]
 }
 function Send-PinFilter([string]$Text) {

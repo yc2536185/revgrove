@@ -365,7 +365,7 @@ impl Operations<'_> {
                     "--",
                     id,
                 ]);
-                self.write(&mut cmd, None, "").map_err(|e| {
+                self.write_checkout(&mut cmd).map_err(|e| {
                     if e.kind == revgrove_git::ErrorKind::Cancelled {
                         e
                     } else {
@@ -387,6 +387,9 @@ impl Operations<'_> {
                     return Err(invalid(
                         "Git 已执行，检出结果与预览不同，请刷新核对分支和工作树",
                     ));
+                }
+                if let Some(files) = &expected.files {
+                    files.verify_materialized(self)?;
                 }
                 return Ok(format!("已创建并切换到本地分支 {name}"));
             }

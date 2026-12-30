@@ -11,6 +11,9 @@ use std::{
 #[path = "checkout_guard.rs"]
 mod checkout_guard;
 use checkout_guard::Checkout;
+#[path = "retained.rs"]
+mod retained;
+pub(super) use retained::RetainedHead;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RefReviewAction {

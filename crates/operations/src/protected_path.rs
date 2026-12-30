@@ -1,7 +1,7 @@
 //! Validate paths independently of Git's pathspec parsing. Even a literal
 //! pathspec may select an entire directory if the original file was replaced.
 use super::invalid;
-use revgrove_git::{FileIdentity, Repository, Result};
+use revgrove_git::{CancelToken, FileIdentity, Repository, Result, journal::parallel_reads};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
@@ -92,6 +92,64 @@ pub(super) struct CheckoutPass {
 }
 
 impl CheckoutPass {
+    /// Each observation owns a fresh directory map. On a share, overlap a
+    /// bounded number of metadata reads. Two partitions which observed
+    /// different identities for the same ancestor invalidate the whole pass.
+    pub fn observe(
+        repo: &Repository,
+        paths: &[PathBuf],
+        cancel: &CancelToken,
+    ) -> Result<(Self, Vec<CheckedPath>)> {
+        let lanes = if crate::checkout::unc_checkout(&repo.root) {
+            crate::checkout::NETWORK_WORKERS
+        } else {
+            1
+        };
+        Self::read_chunk(repo, paths, cancel, lanes)
+    }
+
+    fn read_chunk(
+        repo: &Repository,
+        paths: &[PathBuf],
+        cancel: &CancelToken,
+        lanes: usize,
+    ) -> Result<(Self, Vec<CheckedPath>)> {
+        if lanes > 1 && paths.len() >= 48 {
+            let (left, right) = paths.split_at(paths.len() / 2);
+            let ((mut pass, mut first), (last, second)) = parallel_reads(
+                || Self::read_chunk(repo, left, cancel, lanes / 2),
+                || Self::read_chunk(repo, right, cancel, lanes / 2),
+            )?;
+            for (path, id) in last.directories {
+                if pass
+                    .directories
+                    .insert(path, id)
+                    .is_some_and(|seen| seen != id)
+                {
+                    return Err(invalid("检查期间父目录发生变化，请刷新核对"));
+                }
+            }
+            pass.modified.extend(last.modified);
+            first.extend(second);
+            return Ok((pass, first));
+        }
+        let mut pass = Self::default();
+        let files = paths
+            .iter()
+            .map(|path| {
+                if cancel.is_cancelled() {
+                    return Err(revgrove_git::Error {
+                        kind: revgrove_git::ErrorKind::Cancelled,
+                        code: None,
+                        message: "已取消检出检查".into(),
+                    });
+                }
+                pass.capture(repo, path)
+            })
+            .collect::<Result<_>>()?;
+        Ok((pass, files))
+    }
+
     pub fn directory_count(&self) -> usize {
         self.directories.len()
     }

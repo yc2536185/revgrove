@@ -68,7 +68,8 @@ pub use preview::{
 };
 use process::capture;
 pub use process::{
-    CancelToken, Error, ErrorKind, Result, launched_commands, run_local_tool, run_operation,
+    CancelToken, Error, ErrorKind, Result, launched_commands, run_checkout_write, run_local_tool,
+    run_operation,
 };
 pub use remotes::{
     HostedLinks, RemoteEdit, RemoteInfo, RemotePlan, SyncProgress, SyncStage, TransferEndpoint,

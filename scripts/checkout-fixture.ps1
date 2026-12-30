@@ -1,5 +1,30 @@
 #Requires -Version 7.2
 # Private fixtures for measure-checkout.ps1. No user repository is accepted.
+function Get-CheckoutScratchRoot {
+    param(
+        [Parameter(Mandatory)][string]$Parent,
+        [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{32}$')][string]$Id,
+        [Parameter(Mandatory)][string[]]$Scenario
+    )
+    # Each client gets a checkout-<GUID> directory. Git for Windows also
+    # embeds that leaf in the admin path of the occupied checkout. Reserve
+    # room for the admin lock before creating repositories or starting timers.
+    $leaf="checkout-$Id"
+    $tails=@("$leaf\.git\objects\ff\$([string]::new('0',38))")
+    if ('Occupied' -in $Scenario) {
+        $tails+="$leaf\.git\worktrees\$leaf-occupied\config.worktree.lock"
+    }
+    foreach ($name in "sg-checkout-bench-$Id",("rg-"+$Id.Substring(0,16))) {
+        $candidate=Join-Path $Parent $name
+        $tooLong=@($tails|Where-Object {(Join-Path $candidate $_).Length -ge 260})
+        if (!$tooLong.Count) {
+            if (Test-Path -LiteralPath $candidate) {throw 'Benchmark scratch directory already exists.'}
+            return $candidate
+        }
+    }
+    throw 'The benchmark fixture would exceed the Windows path budget. Supply a shorter -ScratchParent.'
+}
+
 function Get-CheckoutInputs {
     $files=[ordered]@{}
     foreach ($name in 'measure-checkout.ps1','verify-checkout.ps1','checkout-fixture.ps1','checkout-benchmark-window.ps1','acceptance-proof.ps1',

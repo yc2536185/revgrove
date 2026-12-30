@@ -30,6 +30,16 @@ function Get-CheckoutTrace([string]$Path,[datetime]$Trigger,[datetime]$Ready,[st
     $result
 }
 
+function Get-BenchHistoryFrame([string[]]$Events) {
+    if (!$Events) {return -1}
+    $history=[Array]::LastIndexOf($Events,'history-complete')
+    $opened=[Array]::LastIndexOf($Events,'repository-open')
+    if ($opened -lt 0 -or $history -le $opened -or
+        $opened -le [Array]::LastIndexOf($Events,'watch-full') -or
+        $opened -le [Array]::LastIndexOf($Events,'write-ok')) {return -1}
+    return $history
+}
+
 function Read-BenchFrame([string]$Layout) {
     if (!(Test-Path -LiteralPath $Layout)) {return @{}}
     try {return [RevGroveProbe]::ReadShared($Layout)|ConvertFrom-Json -AsHashtable}
@@ -60,29 +70,47 @@ function Invoke-RustCheckoutBench($Fixture,[string]$Image,[int]$Rounds,[scriptbl
             ($record -split '\t',2)[1]
         }
     }
-    function Wait-BenchStart([string]$Button) {
+    function Wait-BenchStart([string]$Button,[int]$StableMs=0) {
         $watch=[Diagnostics.Stopwatch]::StartNew()
+        $candidate=$null
         do {
             $probe.Observe()
+            $records=@(Read-BenchEvents)
+            $generation=Get-BenchHistoryFrame $records
             $frame=Read-BenchFrame $layout
-            if ($frame[$Button] -and $frame['commit-0'] -and (Read-BenchEvents) -contains 'history-complete') {
-                return $frame[$Button]
+            if ($generation -ge 0 -and $frame[$Button] -and $frame['commit-0'] -and
+                !$frame['plan-confirm'] -and !$frame['plan-cancel']) {
+                # A watcher may reload the old client between two rounds
+                # without moving the branch row. Restart the quiet interval
+                # for either a new history generation or changed geometry.
+                $signature="$generation/"+($frame[$Button] -join ',')
+                if ($candidate -cne $signature) {
+                    $candidate=$signature
+                    $since=$watch.ElapsedMilliseconds
+                }
+                if ($watch.ElapsedMilliseconds-$since -ge $StableMs) {
+                    $latest=@(Read-BenchEvents)
+                    if ((Get-BenchHistoryFrame $latest) -eq $generation) {
+                        return @{Box=$frame[$Button];Offset=$latest.Count}
+                    }
+                    $candidate=$null
+                }
+            } else {
+                $candidate=$null
             }
             [Threading.Thread]::Sleep(25)
         } while ($watch.Elapsed.TotalSeconds -lt 120)
-        throw "No ready $Button in $output"
+        throw "No stable $Button before the gesture (events=$($records.Count), history=$generation) in $output"
     }
     try {
         $probe.Start($launch,$Fixture.Repository)
-        $box=Wait-BenchStart 'side-group-1'
+        $box=(Wait-BenchStart 'side-group-1').Box
         $probe.Click($box[0],$box[1],$false)
         for ($step=1;$step -le $Rounds;$step++) {
             $from,$to,$button=if ($step%2) {'A','B','ref-1'} else {'B','A','ref-0'}
-            $box=Wait-BenchStart $button
-            [Threading.Thread]::Sleep(220)
-            $frame=Read-BenchFrame $layout
-            if (!$frame[$button] -or $box[0] -ne $frame[$button][0] -or $box[1] -ne $frame[$button][1]) {throw 'Moving branch target.'}
-            $base=@(Read-BenchEvents).Count
+            $readyFrame=Wait-BenchStart $button 220
+            $box=$readyFrame.Box
+            $base=$readyFrame.Offset
             $canConfirm=$null
             $confirm=$null
             $done=$null
@@ -129,7 +157,11 @@ function Invoke-RustCheckoutBench($Fixture,[string]$Image,[int]$Rounds,[scriptbl
                 [Threading.Thread]::Sleep(8)
             }
             $ready=[datetime]::UtcNow
-            if ($done -ne $Fixture.Expected) {throw "Expected $($Fixture.Expected), observed '$done' in $output"}
+            if ($done -ne $Fixture.Expected) {
+                $phase=if ($log -contains 'write-ok') {'refresh'} elseif ($confirm) {'confirmation'} else {'gesture'}
+                $reloaded=$log -contains 'watch-full'
+                throw "Expected $($Fixture.Expected), observed '$done' at $phase (round=$step, watch-full=$reloaded, events=$($log.Count)) in $output"
+            }
             $gitRun=Get-CheckoutTrace $trace $start $ready $to
             if ($done -eq 'Success') {
                 if (!$gitRun.Exit -or $gitRun.Code -ne 0) {throw 'Missing successful Git switch.'}

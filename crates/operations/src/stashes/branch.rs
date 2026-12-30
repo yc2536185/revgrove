@@ -36,6 +36,12 @@ impl Operations<'_> {
     pub(super) fn create_stash_branch(&self, plan: &StashPlan, name: &str) -> Result<String> {
         let entry = plan.action.entry();
         let base = &entry.parents[0];
+        let head = self
+            .repo
+            .head
+            .as_deref()
+            .ok_or_else(|| invalid("当前工作树没有提交"))?;
+        let files = crate::reset::inspect_checkout(self, head, base)?;
         let mut cmd = self.repo.command("switch");
         cmd.args([
             "--no-guess",
@@ -49,7 +55,9 @@ impl Operations<'_> {
         ]);
         // Do not use stash branch: it drops the original on success. Avoid
         // any automatic rollback of a branch or partial application.
-        self.write(&mut cmd, None, "已创建分支")?;
+        self.check_snapshot()?;
+        files.verify_checkout_index(self)?;
+        self.write_checkout(&mut cmd)?;
         let cancel = CancelToken::new();
         let apply = || {
             let fresh = self.repo.git().open(&self.repo.root, &cancel)?;
@@ -60,6 +68,7 @@ impl Operations<'_> {
             {
                 return Err(invalid("切换后的仓库、分支或提交与预览不符"));
             }
+            files.verify_materialized(self)?;
             let current = next.prepare_stash(&StashAction::Apply {
                 entry: entry.clone(),
                 restore_index: true,

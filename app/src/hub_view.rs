@@ -499,7 +499,7 @@ impl Hub {
             div()
                 .text_size(px(12.))
                 .text_color(rgb(p.dim))
-                .child("单击或空格选择。仅删除筛选内已合并的空闲本地分支，排除恢复分支。"),
+                .child("多选只删除已合并的空闲分支。清理未合并的 head-… 临时分支时请单独选择，预览会核对保留分支。"),
         )
     }
     fn hub_row(
@@ -1393,6 +1393,8 @@ impl Shell {
                                 .action("delete-branch", Intent::DeleteBranch(title.clone()), p, cx)
                                 .text_color(rgb(p.red)),
                         );
+                    } else if item.current && title.starts_with("head-") {
+                        buttons = buttons.child(badge(p, "当前分支，请先切换再删除"));
                     }
                 }
                 RefKind::Remote => {

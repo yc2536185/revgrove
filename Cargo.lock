@@ -4746,7 +4746,7 @@ dependencies = [
 
 [[package]]
 name = "revgrove-diff"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "encoding_rs",
  "regex",
@@ -4754,15 +4754,15 @@ dependencies = [
 
 [[package]]
 name = "revgrove-git"
-version = "0.4.4"
+version = "0.4.5"
 
 [[package]]
 name = "revgrove-graph"
-version = "0.4.4"
+version = "0.4.5"
 
 [[package]]
 name = "revgrove-operations"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "revgrove-diff",
  "revgrove-git",
@@ -4926,7 +4926,7 @@ dependencies = [
 
 [[package]]
 name = "revgrove"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "async-channel",
  "chrono",

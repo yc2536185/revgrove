@@ -162,8 +162,10 @@ pub(super) fn verify(
         .git()
         .open(&expected.path, cancel)
         .map_err(|_| invalid())?;
+    if actual.common_dir != owner.common_dir {
+        return Err("该工作树记录指向另一个仓库，已停止打开。请先核对工作树路径和归属。".into());
+    }
     if actual.root != expected.path
-        || actual.common_dir != owner.common_dir
         || actual.bare != expected.bare
         || (!actual.bare && (actual.branch != expected.branch || actual.head != expected.head))
     {

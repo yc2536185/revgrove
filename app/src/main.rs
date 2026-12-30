@@ -25,6 +25,9 @@ mod editor;
 mod exchange;
 mod explorer;
 mod file_inspect;
+#[cfg(test)]
+#[path = "../../crates/operations/tests/support/fixture_git.rs"]
+mod fixture_git;
 mod history;
 mod hub;
 mod image_diff;
@@ -377,9 +380,11 @@ impl Tab {
                 self.key(Scope::Status),
                 self.requests[3].token.clone(),
                 move |c| {
-                    repo.status(c).map(|changes| {
-                        let signal = conflict::Indicator::read(&repo, &changes);
-                        Payload::Status(changes.into(), signal)
+                    let read_started = Instant::now();
+                    repo.status(c).map(|changes| Payload::Status {
+                        operation: conflict::Indicator::read(&repo, &changes),
+                        changes: changes.into(),
+                        read_started,
                     })
                 },
             );
@@ -745,7 +750,10 @@ impl Shell {
                             cx.notify();
                         }
                         s.comparisons.retain_mut(programs::Comparison::active);
-                        if s.activity.tick() || s.checkout_in_progress() {
+                        if s.activity.tick()
+                            || s.checkout_in_progress()
+                            || s.auto_branch_write.is_some()
+                        {
                             cx.notify()
                         }
                         let mut incoming = s.watch.drain();
@@ -1383,12 +1391,16 @@ impl Shell {
                 t.accept_matches(matches, &self.jobs);
                 trace(self.startup, "history-filtered");
             }
-            Payload::Status(status, operation) => {
+            Payload::Status {
+                changes,
+                operation,
+                read_started,
+            } => {
                 t.operation = operation;
                 t.status_pending = false;
-                t.status = Some(status);
+                t.status = Some(changes);
                 if let Some(refresh) = &mut self.checkout_refresh {
-                    refresh.installed(t, self.startup, Scope::Status);
+                    refresh.status_installed(t, &self.watch, read_started, self.startup);
                 }
                 if t.show_local {
                     t.refresh_local_reading(&self.jobs)

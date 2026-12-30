@@ -470,8 +470,7 @@ mod tests {
         ] {
             cmd.env_remove(key);
         }
-        let output = cmd
-            .current_dir(root)
+        cmd.current_dir(root)
             .env("GIT_CONFIG_COUNT", "0")
             .env(
                 "GIT_CONFIG_GLOBAL",
@@ -490,15 +489,8 @@ mod tests {
                 "core.autocrlf=false",
                 "-c",
                 "commit.gpgSign=false",
-            ])
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+            ]);
+        crate::fixture_git::run(&mut cmd, args);
     }
 
     impl Fixture {

@@ -28,7 +28,7 @@ impl CheckoutStage {
             Self::Waiting => "正在等待其他仓库操作完成",
             Self::Identity => "正在核对工作树与当前提交",
             Self::References => "正在核对目标分支和工作树占用",
-            Self::Scope => "正在计算检出涉及的路径",
+            Self::Scope => "正在核对检出范围和索引",
             Self::Index => "正在核对暂存区和索引标识",
             Self::Attributes => "正在核对文件属性和转换规则",
             Self::Status => "正在检查本地修改",
@@ -37,7 +37,7 @@ impl CheckoutStage {
             Self::Conversion => "正在核对换行转换后的内容",
             Self::Recheck => "正在复核工作树、引用和文件",
             Self::Switching => "Git 正在执行检出",
-            Self::Verify => "正在确认检出结果",
+            Self::Verify => "正在核对检出结果和工作区文件",
             Self::Finished => "检出检查已结束",
         }
     }
@@ -73,6 +73,9 @@ pub struct CheckoutCounts {
     pub conversion_batches: usize,
     /// Additional worktree bytes read by the application for comparison.
     pub compared_bytes: u64,
+    /// Paths verified on disk after Git, including expected removals.
+    pub verified_paths: usize,
+    pub verified_removals: usize,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -104,7 +107,8 @@ impl CheckoutProgress {
                 r#"{{"mode":"{}","outcome":"{}","elapsed_us":{},"stages_us":{{{}}},"#,
                 r#""commands":{},"affected":{},"index_entries":{},"directory_checks":{},"#,
                 r#""file_checks":{},"hashed_files":{},"hashed_bytes":{},"#,
-                r#""converted_files":{},"conversion_batches":{},"compared_bytes":{}}}"#,
+                r#""converted_files":{},"conversion_batches":{},"compared_bytes":{},"#,
+                r#""verified_paths":{},"verified_removals":{}}}"#,
             ),
             self.mode,
             self.outcome,
@@ -120,6 +124,8 @@ impl CheckoutProgress {
             c.converted_files,
             c.conversion_batches,
             c.compared_bytes,
+            c.verified_paths,
+            c.verified_removals,
         )
     }
 }
@@ -204,6 +210,7 @@ impl<'a> Operations<'a> {
         let outcome = match &result {
             Err(e) if e.kind == ErrorKind::Cancelled => "cancelled",
             Err(_) => "error",
+            Ok(_) if mode == "auto" => "created",
             Ok(_) if tracker.state.lock().unwrap().stage == CheckoutStage::Verify => "switched",
             Ok(_) => "preview",
         };

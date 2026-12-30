@@ -35,11 +35,19 @@ $git=(Resolve-Path -LiteralPath $GitExe).ProviderPath
 $images=[ordered]@{Git=$git}
 if ($Variant -contains 'Rust') {
     $images.Rust=(Resolve-Path -LiteralPath $RustExe).ProviderPath
-    if ((Get-Item -LiteralPath $images.Rust).VersionInfo.ProductVersion -cne '0.4.4') {throw 'Expected the 0.4.4 application.'}
+    $workspaceVersion=@(Get-Content -LiteralPath "$root\Cargo.toml" | Select-String '^version\s*=\s*"(\d+\.\d+\.\d+)"\s*$')
+    if ($workspaceVersion.Count -ne 1 -or
+        (Get-Item -LiteralPath $images.Rust).VersionInfo.ProductVersion -cne $workspaceVersion[0].Matches[0].Groups[1].Value) {
+        throw 'Expected the application version declared by this workspace.'
+    }
     if ($ExpectedExeSha256 -and (Get-FileHash -LiteralPath $images.Rust).Hash -cne $ExpectedExeSha256) {throw 'Unexpected current executable.'}
 }
 if ($Variant -contains 'Previous') {
-    $images.Previous=(Get-SgPreviousImage '0.4.4' $PreviousExe).Path
+    # The historical control must still show a confirmation even on a
+    # clean switch. The adjacent release is tested by profile-compat-smoke.
+    if (!$PreviousExe) {throw 'Supply the verified v0.4.3 checkout control via -PreviousExe.'}
+    $images.Previous=(Resolve-Path -LiteralPath $PreviousExe).ProviderPath
+    $null=Assert-SgReleaseImage $images.Previous '0.4.3'
 }
 if ($Variant -contains 'Original') {
     $images.Original=(Resolve-Path -LiteralPath $OriginalExe).ProviderPath
@@ -53,7 +61,7 @@ $parent=(Resolve-Path -LiteralPath $ScratchParent).ProviderPath
 if (![IO.Directory]::Exists($parent)) {throw 'Scratch parent missing.'}
 $id=[guid]::NewGuid().ToString('N')
 $out=Join-Path $root ".local\checkout-benchmark\$id"
-$baseDir=Join-Path $parent "sg-checkout-bench-$id"
+$baseDir=Get-CheckoutScratchRoot -Parent $parent -Id $id -Scenario $Scenario
 $null=New-Item -ItemType Directory -Path $out,$baseDir
 Write-Host "Artifacts $out"
 $transport=if ($parent.StartsWith('\\')) {
